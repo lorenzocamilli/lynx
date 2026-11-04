@@ -48,9 +48,30 @@ latest minor release line, following semver.
   (the CA certificate, not its key). `/api/events` (Server-Sent Events)
   accepts the token as a query parameter, compared with
   `crypto/subtle.ConstantTimeCompare`, since `EventSource` cannot set request
-  headers.
-- **CSRF.** State-changing requests (`POST`/`PUT`/`DELETE`) with a
-  cross-origin `Origin` header are rejected.
+  headers. Existing token files must contain exactly 64 hexadecimal characters
+  (surrounding whitespace is allowed); empty, malformed or partially written
+  files stop startup rather than silently rotating the token. Remove an invalid
+  token file only when you intend to generate a new token on restart.
+- **Admin Host/origin boundary.** Admin requests require an explicit allowed
+  Host: `localhost`, `127.0.0.1`, `[::1]`, or the configured non-wildcard bind
+  host, at the configured port. Port 80 may be omitted when configured. The
+  `lynx.proxy` alias is also accepted at port 80 or the configured port, including
+  absolute-form navigation through the proxy. Machine hostnames are not
+  implicitly trusted; configure the bind hostname if you need one. Wildcard
+  binds (`0.0.0.0`/`::`) do not allow arbitrary Host values or local network IPs.
+  Unrecognized origin-form requests are rejected, not forwarded as proxy traffic.
+  CONNECT and absolute-form requests to other destinations still use the proxy.
+- **CSRF and bootstrap reads.** On **every admin method**, including token
+  bootstrap and SSE GETs, a supplied Origin must be an HTTP origin for one of
+  those allowed authorities. Opaque (`null`), empty or multiple Origin values
+  are rejected. Origin-less CLI requests and same-origin navigation remain
+  supported. With a loopback bind only, HTTP origins for `localhost`, `127.0.0.1`
+  and `[::1]` at port 3000 are also trusted for the Next.js development proxy.
+  Run only trusted local development services on that port. Checks happen before
+  routing/redirects and token disclosure. These are browser protections against
+  hostile sites/Host values, **not** protection from a remote client that can
+  forge headers: non-loopback exposure still discloses the bootstrap token and
+  is unsupported on shared/untrusted networks.
 - **CA private key.** On first run, Lynx generates a self-signed CA
   (`~/.lynx/lynx_key.pem`, mode `0600`, in a `0700` directory) used to mint
   per-host leaf certificates on the fly for MITM interception. **Anyone with
@@ -60,7 +81,16 @@ latest minor release line, following semver.
   your own browser/OS trust store, for your own testing) — the key is not
   useful against third parties unless they were separately tricked into
   trusting it. Treat this file like an SSH private key: back it up carefully
-  if at all, and never share it.
+  if at all, and never share it. Creation is exclusive and checks writes, file
+  sync and closes. If either CA file exists but its partner is missing/invalid,
+  startup fails closed instead of regenerating the CA. After an interrupted
+  creation, restore the original matching pair from a trusted backup. If no
+  recoverable pair exists, remove both files deliberately and restart to create
+  a new CA, then replace the old trust-store entry on every affected client.
+  Do not remove a surviving key casually: regeneration changes the trusted CA.
+  Two separate files are not an atomic filesystem transaction; partial files
+  may remain after a write failure or crash. No automatic rollback/repair or
+  power-loss durability of directory entries is promised.
 - **Captured traffic storage.** All proxied requests/responses are stored in
   `~/.lynx/lynx.db` (BoltDB) **in the clear** by default, including headers
   and bodies. `RedactHeaders` (Settings → Application) lets you mask specific
@@ -102,8 +132,12 @@ for release. The minimum is enforced in `go.mod`, and release/Docker builders
 are aligned with it.
 
 A clean dependency scan is point-in-time evidence, not a security guarantee.
-Frontend dependency findings and broader release hardening are tracked
-separately; see `CODEBASE_REVIEW.md` and the release roadmap.
+The online frontend production audit is clean after the #25 upgrades,
+but the full development dependency graph still has findings; see
+[`docs/frontend-dependency-review.md`](docs/frontend-dependency-review.md) for
+scope, versions, residual risks and release conditions. Static export is not a
+waiver for build/development tooling vulnerabilities. Broader release hardening
+remains tracked in `CODEBASE_REVIEW.md` and the release roadmap.
 
 ### Cryptographic choices
 

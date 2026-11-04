@@ -36,6 +36,7 @@ Install Go 1.26.10+, Node.js 20+, and a C compiler (required by Go's race
 detector), then run:
 
 ```bash
+make lint-go     # pinned golangci-lint, compiled with your selected Go toolchain
 make check       # Go build/tests/race/vet and admin lint/typecheck
 make build       # static admin export and single embedded Go binary
 ./lynx
@@ -54,3 +55,8 @@ The generator preserves the handwritten resolver file; add implementations for
 new fields there, then regenerate. Run
 `go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -tags noembed ./cmd/... ./pkg/...`
 for the blocking Go vulnerability check. See `CODEBASE_REVIEW.md` for the current release-readiness findings.
+
+See [`docs/development-checks.md`](docs/development-checks.md) for the Go lint
+policy/migration and [`docs/frontend-dependency-review.md`](docs/frontend-dependency-review.md)
+for production versus development dependency audit findings. A passing production
+audit alone is not release approval.

@@ -121,7 +121,7 @@ publication. There are still no inspection/replay body-size or queue-count caps;
 this ownership fix does not claim bounded memory or solve slow body reads. No
 state lock is held during body I/O or while waiting for user action.
 
-### 2. Dependency remediation — Go fixed; frontend review remains
+### 2. Dependency remediation — Go and frontend production findings remediated
 
 Issue #24 upgrades `gqlgen` from v0.14.0 to v0.17.98 and `gqlparser/v2` from
 v2.2.0 to v2.5.64. The old Gorilla WebSocket v1.4.2 dependency is no longer
@@ -136,26 +136,35 @@ the upgraded dependency graph on Go 1.26.10. Go 1.25 was functionally tested
 but is no longer an accepted release toolchain. Reachability reported by a
 scanner is not itself proof of practical exploitation in Lynx.
 
-The last online frontend audit reported `next` (critical), `sharp` and
-`source-map-js` (high), and `baseline-browser-mapping` (moderate). Issue #25
-still requires a fresh scan/remediation. Some findings concern Next.js server
-functionality absent from the shipped Go/static-export runtime; build/dev
-exposure needs separate assessment. Offline npm installation's "0 vulnerabilities"
-output is **not** an online security scan or frontend release approval.
+Issue #25's fresh online production audit reproduced `next` (critical), `sharp`
+and `source-map-js` (high), and `baseline-browser-mapping` (moderate). Compatible
+Next/eslint-config-next 16.4.5 and transitive updates now produce **zero** online
+production audit findings. Additional targeted development patches remove the
+shell-quote critical finding and several high-severity tooling findings. Clean
+installation, lint, typecheck and the ten-page static export pass.
 
-### 3. Admin boundary and token handling — high priority review
+The full audit still reports **42 affected development packages** (34 high,
+8 moderate); this is not release approval. Codegen/GraphQL Tools, Zod and
+minimatch families need further compatibility review/remediation or an explicit
+maintainer risk decision. See `docs/frontend-dependency-review.md` for versions,
+exposure distinctions, completed checks and limitations. Static export does not
+waive build/development exposure or establish that all findings are exploitable.
 
-`cmd/lynx/lynx.go`'s admin matcher accepts origin-form requests regardless of Host;
-`/api/token` returns the bearer token without auth. CSRF checks cover selected
-state-changing methods, not token/bootstrap reads. Review explicit Host/origin
-validation and test DNS-rebinding/alternate-host behavior in browsers. This is a
-source-level concern, not a demonstrated browser exploit in this review.
+### 3. Admin boundary and token handling — implemented (#26)
 
-`loadOrCreateToken` also accepts an existing whitespace-only token file, which
-allows empty-token SSE authentication. Reject invalid token files at startup.
-For non-loopback binds, bootstrap token disclosure is already part of the
-current documented trust model; do not mistake bearer auth alone for remote
-access protection.
+Admin dispatch now validates an explicit Host allowlist and checks supplied
+Origins on every method before routing/authentication, including bootstrap GETs
+and SSE. Unknown origin-form hosts receive 403; CONNECT and other absolute-form
+proxy destinations retain proxy semantics. Configured hosts, loopback IPv4/IPv6,
+the `lynx.proxy` alias, default HTTP ports and loopback-only development origins
+are defined in `SECURITY.md`. Invalid token files stop startup, and empty-token
+middleware cannot authenticate an absent SSE token. Token creation is exclusive
+and checks persistence errors. Non-loopback exposure remains unsafe: headers
+are forgeable by non-browser clients and bootstrap is intentionally bearer-free.
+
+Regression tests cover auth/host/origin combinations, proxy dispatch, duplicate
+Origins, strict-slash redirects, actual HTTP bootstrap access and token-file
+validation. Interactive browser DNS rebinding is not claimed verified.
 
 ### 4. Functional API/UI gaps
 
@@ -188,9 +197,10 @@ partial capture is not mistaken for a full replay.
 
 Startup uses `logger.Fatal` inside the reusable `run` function and serving
 background goroutine. Shutdown handles Interrupt but not SIGTERM, doesn't track
-hijacked tunnels, and doesn't drain asynchronous response-log writes. CA creation
-also leaves file handles unclosed. Separate setup/serve/teardown, return errors,
-and test cancellation, bind failures, CA persistence, and graceful termination.
+hijacked tunnels, and doesn't drain asynchronous response-log writes. Separate
+setup/serve/teardown, return errors, and test cancellation, bind failures, and
+graceful termination. CA persistence
+is implemented in #34 (see verification below).
 
 ### 6. Maintainability after correctness fixes
 
@@ -298,5 +308,58 @@ baseline also passed functional/race tests before being rejected by its separate
 standard-library scan. The vulnerability CI job is blocking again and the build
 matrix targets Go 1.26/1.27 with current patch releases. Interactive browser
 workflows, remote CI execution, container runtime/platform builds and frontend
-advisory remediation are not claimed verified by this change. Legacy golangci-lint
-v1 configuration/tool migration remains part of the release-tooling review (#39).
+advisory remediation are not claimed verified by this change. The later #45
+lint-tool/policy migration is recorded below; hosted execution still needs
+verification.
+
+### Issues #26 and #34 — admin boundary and CA persistence verification
+
+Local changes reject hostile admin Host/Origin values before token bootstrap or
+routing redirects, fail closed on invalid token files and preserve the expected
+Bearer/SSE authentication paths. CA creation now occurs only when both files are
+absent, uses exclusive creation and checks short writes, sync and close errors.
+It preserves existing/incomplete material rather than silently rotating the CA.
+Tests cover create/reload, malformed/partial existing pairs, surviving valid
+files, dangling symlinks, concurrent creators, interrupted publication and
+injected write/sync/close failures. Partial files intentionally require operator
+recovery; this is not an atomic two-file or power-loss-durability guarantee.
+
+Verification: full `go test -tags noembed ./cmd/... ./pkg/...`, full
+`CGO_ENABLED=1 go test -race -tags noembed ./cmd/... ./pkg/...` and
+`go vet -tags noembed ./cmd/... ./pkg/...` pass on Go 1.26.10 and Go 1.27.3.
+Focused admin/token/CA race tests also pass 20 repetitions on Go 1.26.10.
+Browser automation, hosted CI, cross-platform filesystem behavior and the
+remaining release blockers are not verified by these checks. Subsequent #45
+lint-policy and #25 dependency-audit work is recorded below. Hosted CI and
+release acceptance remain separate from these local verification results.
+
+### Issues #45 and #25 — lint and dependency remediation
+
+Reproduced all 35 hosted v1 Go lint diagnostics, plus two findings in the local
+admin/CA changes. golangci-lint v2.15.0/action v9.3.0 now use a v2 explicit policy;
+CI compiles the linter separately with each supported Go matrix lane. A Go
+1.26-built linter panicked on the Go 1.27 stdlib during verification, so using
+matching build/analyzed toolchains is tested behavior, not an assumed fix.
+`make lint-go` reproduces the pinned invocation from source.
+
+Integer loops and type assertions are corrected, tests close their owned
+response readers, fixture extraction is bounded, and stale suppressions are
+removed. Production forwarding/snapshot handoffs and pending cancellation
+contexts retain narrow documented exceptions. The `__schema` wire tag, raw query
+handling and live upgrade streams are preserved. Newer lint test-literal and
+in-memory request-construction rules have explicit scoped policies. See
+`docs/development-checks.md` for the diagnostic inventory and coverage changes.
+
+Full Go tests, race tests and vet pass on Go **1.26.10** and **1.27.3**, including
+GraphQL/legacy-database and all HTTP-upgrade integration cases. golangci-lint
+v2.15.0 reports **0 issues** when built/run separately with each compiler.
+Frontend clean installation, lint, typecheck, online production audit and static
+export pass on Node.js **22.23.4**. Full frontend audit residuals and release
+conditions are in `docs/frontend-dependency-review.md`; the production gate is
+not a full-development-graph security clearance.
+
+Hosted CI, interactive browser acceptance and cross-platform runtime checks
+remain outstanding. Nothing here records a passing hosted job or closes #45/#25;
+publication alone does not establish release readiness. `make build` also succeeds
+with Go 1.26.10, producing the real embedded static UI/binary, and
+`./lynx --version` reports the dirty development version without starting services.

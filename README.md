@@ -119,6 +119,13 @@ tradeoff (the UI warns if you do). See [`SECURITY.md`](SECURITY.md) for the
 complete threat model — including the CA private key's blast radius, the
 admin-token flow, and known accepted risks.
 
+Admin requests now validate Host and Origin before token bootstrap, including
+GET requests. Use the configured host/port, a loopback address, or the
+`lynx.proxy` alias; arbitrary DNS aliases are not accepted. Invalid token files
+or incomplete CA pairs stop startup rather than silently replacing credentials.
+See [`SECURITY.md`](SECURITY.md) for allowed development origins and recovery
+instructions before deleting any CA material.
+
 ## Development
 
 ```bash
