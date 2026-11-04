@@ -49,7 +49,8 @@ func TestUpgradeBypassesResponseInterception(t *testing.T) {
 				}
 				stream := &upgradeStream{t: t}
 				res := &http.Response{Request: req, StatusCode: http.StatusSwitchingProtocols, Status: "101 Switching Protocols", Body: stream, Header: http.Header{"Upgrade": {"websocket"}}}
-				if got, err := svc.InterceptResponse(ctx, res); err != nil || got != res {
+				got, err := svc.InterceptResponse(ctx, res)
+				if err != nil || got != res {
 					t.Fatalf("InterceptResponse = %p, %v", got, err)
 				}
 				called := false
@@ -68,7 +69,7 @@ func TestUpgradeBypassesResponseInterception(t *testing.T) {
 				if _, ok := res.Body.(io.ReadWriteCloser); !ok {
 					t.Fatal("upgrade stream lost write capability")
 				}
-				_ = res.Body.Close()
+				_ = got.Body.Close()
 				if !stream.closed {
 					t.Fatal("connection owner could not close stream")
 				}

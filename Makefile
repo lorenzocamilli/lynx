@@ -29,6 +29,12 @@ check:
 	go vet -tags noembed ./cmd/... ./pkg/...
 	cd admin && npm ci --legacy-peer-deps && npm run lint && npm run typecheck
 
+# Match .github/workflows/lint.yml. Running from source uses the selected Go
+# toolchain instead of a prebuilt linter that may be too old for the stdlib.
+.PHONY: lint-go
+lint-go:
+	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --timeout=5m ./cmd/... ./pkg/...
+
 .PHONY: clean
 clean:
 	rm -f lynx

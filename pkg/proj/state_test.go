@@ -23,7 +23,7 @@ func TestConcurrentSettingsUpdatesPreserveAllFields(t *testing.T) {
 	ts := newTestService(t)
 	ctx := context.Background()
 	id := ulid.ULID{1}
-	for attempt := 0; attempt < 100; attempt++ {
+	for range 100 {
 		if err := ts.repo.UpsertProject(ctx, Project{ID: id}); err != nil {
 			t.Fatal(err)
 		}
@@ -75,11 +75,11 @@ func TestConcurrentProjectSwitchAndSettingsAccess(t *testing.T) {
 		}
 	}
 	var wg sync.WaitGroup
-	for worker := 0; worker < 4; worker++ {
+	for worker := range 4 {
 		wg.Add(1)
 		go func(worker int) {
 			defer wg.Done()
-			for i := 0; i < 100; i++ {
+			for i := range 100 {
 				id := ids[i%len(ids)]
 				if worker == 0 {
 					if _, err := ts.svc.OpenProject(ctx, id); err != nil {
@@ -143,7 +143,8 @@ func TestSenderQueryRetainsFilterAndScopeAcrossProjectSwitch(t *testing.T) {
 				return nil, err
 			}
 			req := httptest.NewRequest(http.MethodGet, "https://example.com", nil)
-			if f.ProjectID != a || !f.OnlyInScope || f.SearchExpr.(filter.StringLiteral).Value != "project A" || !rules.Match(req, nil) {
+			expr, ok := f.SearchExpr.(filter.StringLiteral)
+			if !ok || f.ProjectID != a || !f.OnlyInScope || expr.Value != "project A" || !rules.Match(req, nil) {
 				t.Errorf("query mixed project settings: filter=%+v, scope=%+v", f, rules.Rules())
 			}
 			return nil, nil

@@ -49,7 +49,12 @@ func TestHTTPUpgrade(t *testing.T) {
 				originDone := make(chan struct{})
 				origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					defer close(originDone)
-					conn, rw, err := w.(http.Hijacker).Hijack()
+					hijacker, ok := w.(http.Hijacker)
+					if !ok {
+						t.Error("upgrade server does not support hijacking")
+						return
+					}
+					conn, rw, err := hijacker.Hijack()
 					if err != nil {
 						t.Error(err)
 						return
@@ -133,7 +138,7 @@ func TestHTTPUpgrade(t *testing.T) {
 				// Client.Timeout wraps Body in a read-only timer wrapper. Bound
 				// the handshake here and stream I/O at the origin instead.
 				client := &http.Client{Transport: transport}
-				req, err := http.NewRequest(http.MethodGet, origin.URL+"/upgrade", nil)
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin.URL+"/upgrade", nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -145,7 +150,7 @@ func TestHTTPUpgrade(t *testing.T) {
 				}
 				completed := make(chan result, 1)
 				go func() {
-					res, err := client.Do(req)
+					res, err := client.Do(req) //nolint:bodyclose // Ownership crosses completed; the receiver closes the bidirectional body after stream assertions.
 					completed <- result{res, err}
 				}()
 				cancelProxy := <-proxyCancel

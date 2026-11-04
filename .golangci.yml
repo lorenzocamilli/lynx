@@ -1,92 +1,150 @@
+# Pinned tool/action and policy rationale: docs/development-checks.md.
+# Explicit lists preserve the former v1 presets without adopting every future
+# linter. Security/ownership checks stay enabled; exceptions are scoped below
+# or documented at the ownership handoff, never package-wide.
+version: "2"
 run:
-  # Lint the Go code without the //go:embed of the admin UI (a build artifact),
-  # so golangci-lint can compile ./cmd/lynx without running `make build-admin`
-  # first. Mirrors the `-tags noembed` used by the test/build jobs. See
-  # cmd/lynx/ui_embed.go / ui_noembed.go.
   build-tags:
     - noembed
-
 linters:
-  presets:
-    - bugs
-    - comment
-    - error
-    - format
-    - import
-    - metalinter
-    - module
-    - performance
-    - style
-    - test
+  default: none
+  enable:
+    - asasalint
+    - asciicheck
+    - bidichk
+    - bodyclose
+    - canonicalheader
+    - containedctx
+    - copyloopvar
+    - decorder
+    - dogsled
+    - dupword
+    - durationcheck
+    - errcheck
+    - errchkjson
+    - errname
+    - errorlint
+    - exptostd
+    - fatcontext
+    - forbidigo
+    - forcetypeassert
+    - ginkgolinter
+    - gocheckcompilerdirectives
+    - gochecksumtype
+    - goconst
+    - gocritic
+    - godot
+    - goheader
+    - gomoddirectives
+    - gomodguard_v2
+    - goprintffuncname
+    - gosec
+    - govet
+    - gosmopolitan
+    - grouper
+    - iface
+    - importas
+    - ineffassign
+    - inamedparam
+    - interfacebloat
+    - intrange
+    - ireturn
+    - loggercheck
+    - makezero
+    - mirror
+    - misspell
+    - musttag
+    - nakedret
+    - nilerr
+    - nilnesserr
+    - noctx
+    - nolintlint
+    - nosprintfhostport
+    - prealloc
+    - predeclared
+    - promlinter
+    - protogetter
+    - reassign
+    - revive
+    - rowserrcheck
+    - sloglint
+    - spancheck
+    - sqlclosecheck
+    - staticcheck
+    - tagliatelle
+    - testableexamples
+    - testifylint
+    - thelper
+    - unconvert
     - unused
-  disable:
-    # Opinionated / high-noise linters, intentionally off. Note some names were
-    # renamed by golangci-lint (gomnd->mnd, exhaustivestruct->exhaustruct,
-    # goerr113->err113); the removed interfacer/maligned/scopelint are dropped.
-    - contextcheck # proxy/intercept intentionally detaches ctx for async writes
-    - depguard # needs an import allow/deny policy we don't maintain
-    - dupl
-    - err113
-    - exhaustive
-    - exhaustruct # requires every struct field to be set — too noisy
-    - gochecknoglobals
-    - gochecknoinits
-    - godox
-    - lll # line-length is not enforced by gofmt; triggers on normal signatures
-    - mnd # magic-number detector — too noisy
-    - nilnil
-    - nlreturn
-    - nonamedreturns
-    - paralleltest # opinionated test parallelism, applied inconsistently here
-    - perfsprint # micro-optimisation style (fmt -> strconv / errors.New)
-    - recvcheck # mixed value/pointer receivers are intentional (gob Marshal)
-    - tagalign
-    - testpackage
-    - tparallel # see paralleltest
-    - usestdlibvars # cosmetic (e.g. "GET" -> http.MethodGet)
-    - usetesting # churny t.Context() suggestions across existing tests
-    - varnamelen
-    - wrapcheck
-    - wsl # highly opinionated whitespace/cuddling rules
-
-linters-settings:
-  gci:
-    sections:
-      - standard
-      - default
-      - prefix(github.com/lorenzocamilli/lynx)
-  godot:
-    # Only require the trailing period, not a leading capital: Go doc comments
-    # idiomatically start with the (possibly unexported, lower-case) identifier.
-    capital: false
-  ireturn:
-    allow:
-      - error
-      - empty
-      - anon
-      - stdlib
-      - .*(or|er)$
-      - github.com/99designs/gqlgen/graphql.Marshaler
-      - github.com/lorenzocamilli/lynx/pkg/api.QueryResolver
-      - github.com/lorenzocamilli/lynx/pkg/filter.Expression
-
+    - unparam
+    - wastedassign
+    - whitespace
+    - zerologlint
+  settings:
+    goconst:
+      # Keep fixture/protocol literals readable. Test-only duplicates must not
+      # inflate counts in production files (v2 changed this default).
+      ignore-tests: true
+    godot:
+      capital: false
+    ireturn:
+      allow:
+        - error
+        - empty
+        - anon
+        - stdlib
+        - .*(or|er)$
+        - github.com/99designs/gqlgen/graphql.Marshaler
+        - github.com/lorenzocamilli/lynx/pkg/api.QueryResolver
+        - github.com/lorenzocamilli/lynx/pkg/filter.Expression
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      # SHA-1 derives certificate SubjectKeyId (RFC 5280), not signatures.
+      - linters:
+          - gosec
+        path: ^pkg/proxy/cert\.go$
+        text: 'G(401|505):'
+      # httptest.NewRequest creates an in-memory server request and does no
+      # network I/O. Keep noctx on real HTTP clients and all production code.
+      - linters:
+          - noctx
+        path: _test\.go$
+        text: 'net/http/httptest\.NewRequest must not be called'
+      # Interface implementations intentionally leave some parameters unused.
+      - linters:
+          - revive
+        text: unused-parameter
+    paths:
+      - admin
+      - third_party$
+      - builtin$
+      - examples$
 issues:
-  # Report every finding (golangci-lint otherwise caps repeats), so CI failures
-  # reflect the full picture rather than a truncated sample.
   max-issues-per-linter: 0
   max-same-issues: 0
-  # No Go source we lint lives under admin/ (only stray files inside
-  # node_modules), so keep the linter out of it.
-  exclude-dirs:
-    - admin
-  exclude-rules:
-    - linters:
-        - gosec
-      # SHA1 is used only to derive the certificate SubjectKeyId (RFC 5280),
-      # not as a security primitive — safe to ignore G401/G505 here.
-      text: "G(401|505):"
-    - linters:
-        - revive
-      # unused-parameter is noisy for interface conformance (handlers, repo
-      # methods with an unused ctx, etc.) — keep revive's other rules.
-      text: "unused-parameter"
+formatters:
+  enable:
+    - gci
+    - gofmt
+    - gofumpt
+    - goimports
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/lorenzocamilli/lynx)
+  exclusions:
+    generated: lax
+    paths:
+      - admin
+      - third_party$
+      - builtin$
+      - examples$

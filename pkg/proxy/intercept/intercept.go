@@ -31,7 +31,7 @@ const interceptResponseKey contextKey = 0
 // All queue access is protected by Service.mu; HTTP streams are never published.
 type Request struct {
 	snapshot *requestSnapshot
-	ctx      context.Context
+	ctx      context.Context //nolint:containedctx // Pending work retains its originating cancellation until resolution.
 	ch       chan *http.Request
 	abort    chan struct{}
 }
@@ -39,7 +39,7 @@ type Request struct {
 // Response owns the immutable snapshot and control channels for a pending response.
 type Response struct {
 	snapshot *responseSnapshot
-	ctx      context.Context
+	ctx      context.Context //nolint:containedctx // Pending work retains its originating cancellation until resolution.
 	ch       chan *http.Response
 	abort    chan struct{}
 }
@@ -310,7 +310,7 @@ func (svc *Service) item(id ulid.ULID) Item {
 		item.Request = pending.snapshot.clone()
 	}
 	if pending := svc.responses[id]; pending != nil {
-		item.Response = pending.snapshot.clone()
+		item.Response = pending.snapshot.clone() //nolint:bodyclose // Caller owns this independent snapshot reader.
 	}
 	return item
 }
@@ -339,7 +339,7 @@ func ShouldInterceptResponseFromContext(ctx context.Context) (bool, bool) {
 
 func (svc *Service) ResponseModifier(next proxy.ResponseModifyFunc) proxy.ResponseModifyFunc {
 	return func(res *http.Response) error {
-		modified, err := svc.InterceptResponse(res.Request.Context(), res)
+		modified, err := svc.InterceptResponse(res.Request.Context(), res) //nolint:bodyclose // Forwarding transfers the live body to next/ReverseProxy, which closes it.
 		if err != nil {
 			return fmt.Errorf("failed to intercept response: %w", err)
 		}
@@ -438,7 +438,7 @@ func (svc *Service) ModifyResponse(id ulid.ULID, modRes *http.Response) error {
 		if err != nil {
 			return err
 		}
-		owned = snapshot.clone()
+		owned = snapshot.clone() //nolint:bodyclose // The buffered handoff transfers this memory-backed reader to the forwarding goroutine.
 	}
 	svc.mu.Lock()
 	if svc.responses[id] != pending || pending.ctx.Err() != nil {

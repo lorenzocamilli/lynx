@@ -93,7 +93,7 @@ func TestLexerEndOfInput(t *testing.T) {
 	for _, input := range []string{"", "foo", `"unclosed`} {
 		t.Run(input, func(t *testing.T) {
 			l := NewLexer(input)
-			for i := 0; i < 5; i++ {
+			for range 5 {
 				if tok := l.Next(); tok.Type == TokEOF {
 					if got := l.Next(); got.Type != TokEOF {
 						t.Fatalf("Next after EOF = %v, want EOF", got)

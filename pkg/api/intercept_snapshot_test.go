@@ -68,7 +68,7 @@ func TestConcurrentInterceptQueriesAndForwarding(t *testing.T) {
 			ready := make(chan struct{}, 8)
 			resume := make(chan struct{})
 			var wg sync.WaitGroup
-			for i := 0; i < 8; i++ {
+			for range 8 {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
@@ -80,7 +80,7 @@ func TestConcurrentInterceptQueriesAndForwarding(t *testing.T) {
 					}
 					ready <- struct{}{}
 					<-resume
-					for j := 0; j < 30; j++ {
+					for range 30 {
 						parsed, err := parseInterceptItem(item)
 						if err != nil || parsed.Body == nil || *parsed.Body != "request payload" {
 							t.Errorf("retained request body changed: %+v, %v", parsed, err)
@@ -99,7 +99,7 @@ func TestConcurrentInterceptQueriesAndForwarding(t *testing.T) {
 					}
 				}()
 			}
-			for i := 0; i < 8; i++ {
+			for range 8 {
 				<-ready
 			}
 			item, err := svc.ItemByID(id)

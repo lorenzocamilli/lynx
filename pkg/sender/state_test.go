@@ -127,11 +127,11 @@ func TestConcurrentSenderStateAccess(t *testing.T) {
 		delete: func(ulid.ULID, ulid.ULID) error { return nil },
 	}})
 	var wg sync.WaitGroup
-	for worker := 0; worker < 4; worker++ {
+	for range 4 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 100; i++ {
+			for i := range 100 {
 				id := ulid.ULID{byte(i % 2)}
 				svc.SetActiveProjectID(id)
 				svc.SetFindReqsFilter(sender.FindRequestsFilter{ProjectID: id})

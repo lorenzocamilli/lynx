@@ -69,7 +69,7 @@ func TestHandleConnect(t *testing.T) {
 	client := &http.Client{
 		Transport: &http.Transport{
 			Proxy:           http.ProxyURL(proxyURL),
-			TLSClientConfig: &tls.Config{RootCAs: caPool}, //nolint:gosec // test CA pool, not InsecureSkipVerify
+			TLSClientConfig: &tls.Config{RootCAs: caPool},
 		},
 		Timeout: 5 * time.Second,
 	}

@@ -18,6 +18,15 @@ import (
 	"github.com/lorenzocamilli/lynx/pkg/proxy/intercept"
 )
 
+// These tests own the returned response instead of handing it to ReverseProxy.
+func interceptResponseAndClose(ctx context.Context, svc *intercept.Service, res *http.Response) error {
+	modified, err := svc.InterceptResponse(ctx, res)
+	if modified != nil && modified.Body != nil {
+		err = errors.Join(err, modified.Body.Close())
+	}
+	return err
+}
+
 func pendingRequest(t *testing.T, svc *intercept.Service, body string) (ulid.ULID, <-chan error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -73,11 +82,11 @@ func TestConcurrentRequestReadersAndForwarding(t *testing.T) {
 	svc := intercept.NewService(intercept.Config{RequestsEnabled: true})
 	id, done := pendingRequest(t, svc, "shared payload")
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for j := 0; j < 30; j++ {
+			for range 30 {
 				item, err := svc.ItemByID(id)
 				if err != nil {
 					t.Error(err)
@@ -125,17 +134,17 @@ func TestPendingResponseAndRelatedRequestAreIndependentSnapshots(t *testing.T) {
 	originalBody := &trackedBody{Reader: strings.NewReader("response payload")}
 	res := &http.Response{Request: req, Proto: "HTTP/1.1", Status: "200 OK", Header: http.Header{"X-Test": {"original"}}, Body: originalBody}
 	done := make(chan error, 1)
-	go func() { _, err := svc.InterceptResponse(req.Context(), res); done <- err }()
+	go func() { done <- interceptResponseAndClose(req.Context(), svc, res) }()
 	waitForPendingItem(t, svc)
 	if originalBody.closes != 1 {
 		t.Fatalf("original response body closed %d times", originalBody.closes)
 	}
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for j := 0; j < 30; j++ {
+			for range 30 {
 				item, err := svc.ItemByID(id)
 				if err != nil {
 					t.Error(err)
@@ -198,8 +207,7 @@ func TestDisableCannotMissAnAdmissionPreparingItsBody(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				if response {
-					_, err := svc.InterceptResponse(req.Context(), &http.Response{Request: req, Header: http.Header{}, Body: body})
-					done <- err
+					done <- interceptResponseAndClose(req.Context(), svc, &http.Response{Request: req, Header: http.Header{}, Body: body})
 				} else {
 					req.Body = body
 					_, err := svc.InterceptRequest(req.Context(), req)
@@ -232,18 +240,18 @@ func TestConcurrentSettingsAndBypassedTraffic(t *testing.T) {
 	svc := intercept.NewService(intercept.Config{})
 	expr := filter.StringLiteral{Value: "never matches"}
 	var wg sync.WaitGroup
-	for worker := 0; worker < 4; worker++ {
+	for range 4 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 100; i++ {
+			for i := range 100 {
 				svc.UpdateSettings(intercept.Settings{RequestsEnabled: i%2 == 0, ResponsesEnabled: i%2 == 0, RequestFilter: expr, ResponseFilter: expr})
 				req := httptest.NewRequest(http.MethodGet, "https://example.com", nil)
 				req = req.WithContext(proxy.WithRequestID(req.Context(), ulid.MustNew(ulid.Timestamp(time.Now()), ulidEntropy)))
 				if _, err := svc.InterceptRequest(req.Context(), req); err != nil {
 					t.Error(err)
 				}
-				if _, err := svc.InterceptResponse(req.Context(), &http.Response{Request: req, Status: "200 OK", Header: http.Header{}, Body: http.NoBody}); err != nil {
+				if err := interceptResponseAndClose(req.Context(), svc, &http.Response{Request: req, Status: "200 OK", Header: http.Header{}, Body: http.NoBody}); err != nil {
 					t.Error(err)
 				}
 			}
@@ -259,7 +267,7 @@ func TestConcurrentClearCancelAndForward(t *testing.T) {
 			name = "response"
 		}
 		t.Run(name, func(t *testing.T) {
-			for attempt := 0; attempt < 20; attempt++ {
+			for range 20 {
 				svc := intercept.NewService(intercept.Config{RequestsEnabled: !response, ResponsesEnabled: response})
 				ctx, cancel := context.WithCancel(context.Background())
 				req := httptest.NewRequest(http.MethodGet, "https://example.com", nil)
@@ -268,8 +276,7 @@ func TestConcurrentClearCancelAndForward(t *testing.T) {
 				done := make(chan error, 1)
 				go func() {
 					if response {
-						_, err := svc.InterceptResponse(req.Context(), &http.Response{Request: req, Status: "200 OK", Header: http.Header{}, Body: io.NopCloser(strings.NewReader("body"))})
-						done <- err
+						done <- interceptResponseAndClose(req.Context(), svc, &http.Response{Request: req, Status: "200 OK", Header: http.Header{}, Body: io.NopCloser(strings.NewReader("body"))})
 					} else {
 						_, err := svc.InterceptRequest(req.Context(), req)
 						done <- err
@@ -277,7 +284,7 @@ func TestConcurrentClearCancelAndForward(t *testing.T) {
 				}()
 				waitForPendingItem(t, svc)
 				var wg sync.WaitGroup
-				for worker := 0; worker < 6; worker++ {
+				for worker := range 6 {
 					wg.Add(1)
 					go func(worker int) {
 						defer wg.Done()
@@ -384,7 +391,7 @@ func TestResponseOverrideAndClosedLiveRequestBody(t *testing.T) {
 			req.Body = &trackedBody{Reader: failingReader{errors.New("closed live stream")}}
 			res := &http.Response{Request: req, Status: "200 OK", Header: http.Header{}, Body: http.NoBody}
 			done := make(chan error, 1)
-			go func() { _, err := svc.InterceptResponse(ctx, res); done <- err }()
+			go func() { done <- interceptResponseAndClose(ctx, svc, res) }()
 			if override {
 				waitForPendingItem(t, svc)
 				item, err := svc.ItemByID(ulid.ULID{1})

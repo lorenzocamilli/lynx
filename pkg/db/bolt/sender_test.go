@@ -299,7 +299,7 @@ func TestDeleteSenderRequests(t *testing.T) {
 	if err := db.StoreSenderRequest(ctx, fixture); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if err := db.DeleteSenderRequests(ctx, projectID); err != nil {
 			t.Fatal(err)
 		}

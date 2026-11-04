@@ -274,7 +274,7 @@ func (p *Proxy) clientTLSConn(conn net.Conn) (*tls.Conn, error) {
 	tlsConfig := p.certConfig.TLSConfig()
 
 	tlsConn := tls.Server(conn, tlsConfig)
-	if err := tlsConn.Handshake(); err != nil {
+	if err := tlsConn.Handshake(); err != nil { //nolint:noctx // Hijacked-tunnel lifetime is connection-owned; context-aware shutdown is tracked in #33.
 		tlsConn.Close()
 		return nil, fmt.Errorf("handshake error: %w", err)
 	}

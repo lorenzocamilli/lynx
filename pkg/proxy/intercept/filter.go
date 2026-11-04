@@ -11,7 +11,6 @@ import (
 	"github.com/lorenzocamilli/lynx/pkg/scope"
 )
 
-//nolint:unparam
 var reqFilterKeyFns = map[string]func(req *http.Request) (string, error){
 	"proto": func(req *http.Request) (string, error) { return req.Proto, nil },
 	"url": func(req *http.Request) (string, error) {
@@ -27,7 +26,6 @@ var reqFilterKeyFns = map[string]func(req *http.Request) (string, error){
 	},
 }
 
-//nolint:unparam
 var resFilterKeyFns = map[string]func(res *http.Response) (string, error){
 	"proto":      func(res *http.Response) (string, error) { return res.Proto, nil },
 	"statusCode": func(res *http.Response) (string, error) { return strconv.Itoa(res.StatusCode), nil },

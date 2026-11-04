@@ -229,7 +229,7 @@ func TestGraphQLValidationAndPersistedQueries(t *testing.T) {
 		t.Fatalf("named operation/default/directive failed: %+v", result)
 	}
 	var schema struct {
-		Schema struct{ QueryType struct{ Name string } } `json:"__schema"`
+		Schema struct{ QueryType struct{ Name string } } `json:"__schema"` //nolint:tagliatelle // Required GraphQL introspection wire name.
 	}
 	graphqlData(t, handler, `{ __schema { queryType { name } } }`, nil, &schema)
 	if schema.Schema.QueryType.Name != "Query" {
@@ -311,10 +311,13 @@ func TestGraphQLLegacyDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, copyErr := io.Copy(file, reader)
+	// The checked-in synthetic fixture is 64 KiB. Bound extraction too so a
+	// corrupted/replaced fixture cannot expand without limit during tests.
+	const maxFixtureBytes = 1024 * 1024
+	size, copyErr := io.Copy(file, io.LimitReader(reader, maxFixtureBytes+1))
 	closeErr := file.Close()
-	if copyErr != nil || closeErr != nil {
-		t.Fatalf("extract fixture: copy=%v, close=%v", copyErr, closeErr)
+	if copyErr != nil || closeErr != nil || size > maxFixtureBytes {
+		t.Fatalf("extract fixture: size=%d, copy=%v, close=%v", size, copyErr, closeErr)
 	}
 	_, resolver := compatibilityServices(t, path)
 	handler := HTTPHandler(resolver, "/api/graphql/")
