@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/tls"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -12,9 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -46,36 +42,6 @@ const (
 	readHeaderTimeout = 20 * time.Second
 )
 
-func loadOrCreateToken(path string) (string, error) {
-	expanded, err := homedir.Expand(path)
-	if err != nil {
-		return "", fmt.Errorf("failed to expand token path: %w", err)
-	}
-
-	data, err := os.ReadFile(expanded)
-	if err == nil {
-		return strings.TrimSpace(string(data)), nil
-	}
-	if !os.IsNotExist(err) {
-		return "", fmt.Errorf("failed to read token file: %w", err)
-	}
-
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", fmt.Errorf("failed to generate token: %w", err)
-	}
-	token := hex.EncodeToString(buf)
-
-	if err := os.MkdirAll(filepath.Dir(expanded), 0o700); err != nil {
-		return "", fmt.Errorf("failed to create token directory: %w", err)
-	}
-	if err := os.WriteFile(expanded, []byte(token), 0o600); err != nil {
-		return "", fmt.Errorf("failed to write token file: %w", err)
-	}
-
-	return token, nil
-}
-
 func run(ctx context.Context, cfg config.Config, logger *zap.Logger) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
@@ -84,7 +50,7 @@ func run(ctx context.Context, cfg config.Config, logger *zap.Logger) error {
 
 	host := cfg.Host
 	if host == "" {
-		host = "127.0.0.1"
+		host = loopbackIPv4
 	}
 	addr := net.JoinHostPort(host, strconv.Itoa(cfg.Port))
 	url := "http://" + addr
@@ -179,30 +145,14 @@ func run(ctx context.Context, cfg config.Config, logger *zap.Logger) error {
 	}
 
 	adminHandler := http.FileServer(http.FS(fsSub))
-	router := mux.NewRouter().SkipClean(true)
-	adminRouter := router.MatcherFunc(func(req *http.Request, match *mux.RouteMatch) bool {
-		hostname, _ := os.Hostname()
-		host, _, _ := net.SplitHostPort(req.Host)
-
-		return strings.EqualFold(host, hostname) ||
-			req.Host == "lynx.proxy" ||
-			req.Host == fmt.Sprintf("localhost:%d", cfg.Port) ||
-			req.Host == fmt.Sprintf("127.0.0.1:%d", cfg.Port) ||
-			req.Method != http.MethodConnect && !strings.HasPrefix(req.RequestURI, "http://")
-	}).Subrouter().StrictSlash(true)
-
-	// Auth: require a Bearer token on /api/* (with a header-less allowlist and the
-	// SSE query-param exception). Access is also gated by the localhost-only bind.
+	adminRouter := mux.NewRouter().SkipClean(true).StrictSlash(true)
+	boundary := newAdminBoundary(host, cfg.Port)
+	// Boundary checks run outside the router, before bootstrap, redirects or
+	// authentication. Neither a hostile Host nor Origin may read the token.
 	adminRouter.Use(newAuthMiddleware(adminToken))
 
-	// CSRF: reject cross-origin state-changing requests to the admin API.
-	adminRouter.Use(newCSRFMiddleware([]string{
-		"http://" + addr,
-		fmt.Sprintf("http://localhost:%d", cfg.Port),
-		fmt.Sprintf("http://127.0.0.1:%d", cfg.Port),
-	}))
-
-	// Bootstrap: return the admin token (no auth required; protected by localhost-only bind).
+	// Bootstrap: no bearer required; protected by admin Host/origin checks
+	// and the default loopback bind. Non-loopback exposure remains unsafe.
 	adminRouter.Path("/api/token").Methods(http.MethodGet).HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -248,7 +198,7 @@ func run(ctx context.Context, cfg config.Config, logger *zap.Logger) error {
 			return
 		}
 		if input.Host == "" {
-			input.Host = "127.0.0.1"
+			input.Host = loopbackIPv4
 		}
 		if input.LogLevel == "" {
 			input.LogLevel = config.DefaultLogLevel
@@ -272,12 +222,9 @@ func run(ctx context.Context, cfg config.Config, logger *zap.Logger) error {
 
 	adminRouter.PathPrefix("").Handler(adminHandler)
 
-	// Fallback (default) is the Proxy handler.
-	router.PathPrefix("").Handler(p)
-
 	httpServer := &http.Server{
 		Addr:    addr,
-		Handler: router,
+		Handler: boundary.handler(adminRouter, p),
 		// ReadHeaderTimeout bounds the header-read phase to mitigate slow-header
 		// (Slowloris) attacks. It only applies before a CONNECT tunnel is hijacked,
 		// so it doesn't cap long-lived proxy connections or streamed bodies.

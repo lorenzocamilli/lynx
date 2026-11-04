@@ -236,11 +236,11 @@ func TestCSRFMiddleware(t *testing.T) {
 			wantNext:   false,
 		},
 		{
-			name:       "GET with cross-origin passes (not state-changing)",
+			name:       "GET with cross-origin is forbidden (bootstrap protection)",
 			method:     http.MethodGet,
 			origin:     "http://evil.example.com",
-			wantStatus: http.StatusOK,
-			wantNext:   true,
+			wantStatus: http.StatusForbidden,
+			wantNext:   false,
 		},
 	}
 
