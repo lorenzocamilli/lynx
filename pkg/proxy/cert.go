@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"os"
@@ -72,7 +73,8 @@ func NewCertConfig(ca *x509.Certificate, caPrivKey crypto.PrivateKey) (*CertConf
 }
 
 // LoadOrCreateCA loads an existing CA key pair from disk, or creates
-// a new keypair and saves to disk if certificate or key files don't exist.
+// a new keypair only when both files are absent. An incomplete or invalid pair
+// is an error: it must never silently replace a previously trusted CA.
 func LoadOrCreateCA(caKeyFile, caCertFile string) (*x509.Certificate, *rsa.PrivateKey, error) {
 	tlsCA, err := tls.LoadX509KeyPair(caCertFile, caKeyFile)
 	if err == nil {
@@ -89,29 +91,21 @@ func LoadOrCreateCA(caKeyFile, caCertFile string) (*x509.Certificate, *rsa.Priva
 		return caCert, caKey, nil
 	}
 
-	if !os.IsNotExist(err) {
-		return nil, nil, fmt.Errorf("proxy: could not load CA key pair: %w", err)
-	}
-
-	// Create directories for files if they don't exist yet. 0o700: the CA
-	// private key lives in this directory, so it must not be group/world
-	// readable or traversable, matching the 0o600 mode the key file itself
-	// gets below.
-	keyDir, _ := filepath.Split(caKeyFile)
-	if keyDir != "" {
-		if _, err := os.Stat(keyDir); os.IsNotExist(err) {
-			if err := os.MkdirAll(keyDir, 0o700); err != nil {
-				return nil, nil, fmt.Errorf("proxy: could not create directory for CA key: %w", err)
+	// Inspect both paths independently: LoadX509KeyPair can fail on the first
+	// missing file without checking whether its partner already exists. Lstat
+	// also treats dangling symlinks as existing files, never creation targets.
+	for _, path := range []string{caKeyFile, caCertFile} {
+		if _, statErr := os.Lstat(path); !os.IsNotExist(statErr) {
+			if statErr != nil {
+				return nil, nil, fmt.Errorf("proxy: could not inspect CA file %q: %w", path, statErr)
 			}
+			return nil, nil, fmt.Errorf("proxy: refusing to replace existing or incomplete CA pair: %w", err)
 		}
 	}
 
-	keyDir, _ = filepath.Split(caCertFile)
-	if keyDir != "" {
-		if _, err := os.Stat(keyDir); os.IsNotExist(err) {
-			if err := os.MkdirAll(keyDir, 0o700); err != nil {
-				return nil, nil, fmt.Errorf("proxy: could not create directory for CA cert: %w", err)
-			}
+	for _, path := range []string{caKeyFile, caCertFile} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, nil, fmt.Errorf("proxy: could not create CA directory: %w", err)
 		}
 	}
 
@@ -121,32 +115,50 @@ func LoadOrCreateCA(caKeyFile, caCertFile string) (*x509.Certificate, *rsa.Priva
 		return nil, nil, fmt.Errorf("proxy: could not generate new CA keypair: %w", err)
 	}
 
-	// Open CA certificate and key files for writing.
-	certOut, err := os.Create(caCertFile)
-	if err != nil {
-		return nil, nil, fmt.Errorf("proxy: could not open cert file for writing: %w", err)
-	}
-
-	keyOut, err := os.OpenFile(caKeyFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return nil, nil, fmt.Errorf("proxy: could not open key file for writing: %w", err)
-	}
-
-	// Write PEM blocks to CA certificate and key files.
-	if err := pem.Encode(certOut, &pem.Block{Type: "CERTIFICATE", Bytes: caCert.Raw}); err != nil {
-		return nil, nil, fmt.Errorf("proxy: could not write CA certificate to disk: %w", err)
-	}
-
 	privBytes, err := x509.MarshalPKCS8PrivateKey(caKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("proxy: could not convert private key to DER format: %w", err)
 	}
 
-	if err := pem.Encode(keyOut, &pem.Block{Type: "PRIVATE KEY", Bytes: privBytes}); err != nil {
-		return nil, nil, fmt.Errorf("proxy: could not write CA key to disk: %w", err)
+	// Exclusive creation prevents overwriting files created after the checks
+	// above. Persist the key first; publish the certificate only after the key
+	// has been written, synced and closed. On failure, retain partial files:
+	// startup must fail closed until the operator repairs/removes the pair.
+	if err := writeExclusiveCAFile(caKeyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privBytes}), 0o600); err != nil {
+		return nil, nil, fmt.Errorf("proxy: could not persist CA key (inspect CA files before retrying): %w", err)
+	}
+	if err := writeExclusiveCAFile(caCertFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caCert.Raw}), 0o644); err != nil {
+		return nil, nil, fmt.Errorf("proxy: could not persist CA certificate (inspect CA files before retrying): %w", err)
 	}
 
 	return caCert, caKey, nil
+}
+
+// writeExclusiveCAFile never truncates an existing file, including a symlink.
+func writeExclusiveCAFile(path string, data []byte, mode os.FileMode) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	return writeAndCloseCAFile(file, data)
+}
+
+// Keep the small I/O boundary injectable so write, sync and close failures can
+// be exercised without relying on filesystem permissions or a full disk.
+func writeAndCloseCAFile(file interface {
+	io.WriteCloser
+	Sync() error
+}, data []byte,
+) (err error) {
+	defer func() { err = errors.Join(err, file.Close()) }()
+	n, err := file.Write(data)
+	if err != nil {
+		return err
+	}
+	if n != len(data) {
+		return io.ErrShortWrite
+	}
+	return file.Sync()
 }
 
 // NewCA creates a new CA certificate and associated private key.
