@@ -222,11 +222,14 @@ func TestSaveOverwritesExistingFile(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
 
-	if err := config.Save(path, config.Config{Port: 1111}); err != nil {
+	cfg := config.Default()
+	cfg.Port = 1111
+	if err := config.Save(path, cfg); err != nil {
 		t.Fatalf("first Save failed: %v", err)
 	}
 
-	if err := config.Save(path, config.Config{Port: 2222}); err != nil {
+	cfg.Port = 2222
+	if err := config.Save(path, cfg); err != nil {
 		t.Fatalf("second Save failed: %v", err)
 	}
 
@@ -237,5 +240,85 @@ func TestSaveOverwritesExistingFile(t *testing.T) {
 
 	if got.Port != 2222 {
 		t.Errorf("Port = %d, want 2222", got.Port)
+	}
+}
+
+func TestValidationSharedByLoadAndSave(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		yaml   string
+		change func(*config.Config)
+	}{
+		{"port low", "port: 0", func(c *config.Config) { c.Port = 0 }},
+		{"port high", "port: 65536", func(c *config.Config) { c.Port = 65536 }},
+		{"empty host", "host: ''", func(c *config.Config) { c.Host = "" }},
+		{"host with port", "host: localhost:8080", func(c *config.Config) { c.Host = "localhost:8080" }},
+		{"zero cap", "maxBodyBytes: 0", func(c *config.Config) { c.MaxBodyBytes = 0 }},
+		{"negative cap", "maxBodyBytes: -1", func(c *config.Config) { c.MaxBodyBytes = -1 }},
+		{"invalid level", "logLevel: trace", func(c *config.Config) { c.LogLevel = "trace" }},
+		{"empty level", "logLevel: ''", func(c *config.Config) { c.LogLevel = "" }},
+		{"header injection", "redactHeaders: ['Bad Header']", func(c *config.Config) { c.RedactHeaders = []string{"Bad Header"} }},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := config.Default()
+			tt.change(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatal("Validate accepted invalid settings")
+			}
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(tt.yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := config.Load(path); err == nil {
+				t.Fatal("Load accepted invalid settings")
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := config.Save(path, cfg); err == nil {
+				t.Fatal("Save accepted invalid settings")
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(before) != string(after) {
+				t.Fatal("invalid save changed existing file")
+			}
+		})
+	}
+}
+
+func TestLoadStrictFieldsAndDefaults(t *testing.T) {
+	t.Parallel()
+	for _, data := range []string{"unknown: true", "port: 8080\nport: 9090"} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := config.Load(path); err == nil {
+			t.Fatalf("accepted %q", data)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("port: 9090"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Port != 9090 || cfg.MaxBodyBytes != config.DefaultMaxBodyBytes || cfg.LogLevel != config.DefaultLogLevel {
+		t.Fatalf("missing fields did not inherit defaults: %+v", cfg)
+	}
+	for _, host := range []string{"localhost", "::1", "0.0.0.0"} {
+		cfg.Host = host
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("host %s: %v", host, err)
+		}
 	}
 }

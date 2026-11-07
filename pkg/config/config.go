@@ -2,8 +2,10 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/mitchellh/go-homedir"
 	"gopkg.in/yaml.v2"
@@ -36,6 +38,52 @@ func Default() Config {
 	}
 }
 
+// Validate checks settings shared by startup, persistence and the admin API.
+// Missing YAML fields inherit Default; invalid settings are rejected, not repaired.
+func (cfg Config) Validate() error {
+	if net.ParseIP(cfg.Host) == nil && !validHostname(cfg.Host) {
+		return fmt.Errorf("host must be a nonempty hostname or unbracketed IP address")
+	}
+	if cfg.Port < 1 || cfg.Port > 65535 {
+		return fmt.Errorf("port must be between 1 and 65535")
+	}
+	if cfg.MaxBodyBytes <= 0 {
+		return fmt.Errorf("maxBodyBytes must be greater than zero")
+	}
+	switch cfg.LogLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("logLevel must be one of: debug, info, warn, error")
+	}
+	for _, name := range cfg.RedactHeaders {
+		if name == "" || strings.IndexFunc(name, func(r rune) bool {
+			return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("!#$%&'*+-.^_`|~", r)
+		}) != -1 {
+			return fmt.Errorf("redactHeaders must contain valid HTTP header names")
+		}
+	}
+	return nil
+}
+
+// Hostnames are checked syntactically only; resolution belongs to server startup.
+func validHostname(host string) bool {
+	host = strings.TrimSuffix(host, ".")
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Load reads config from path. Returns defaults if the file doesn't exist yet.
 func Load(path string) (Config, error) {
 	cfg := Default()
@@ -53,15 +101,21 @@ func Load(path string) (Config, error) {
 		return cfg, fmt.Errorf("config: failed to read file: %w", err)
 	}
 
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	if err := yaml.UnmarshalStrict(data, &cfg); err != nil {
 		return cfg, fmt.Errorf("config: failed to parse file: %w", err)
 	}
 
+	if err := cfg.Validate(); err != nil {
+		return cfg, fmt.Errorf("config: %w", err)
+	}
 	return cfg, nil
 }
 
 // Save writes config to path, creating parent directories as needed.
 func Save(path string, cfg Config) error {
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
 	expandedPath, err := homedir.Expand(path)
 	if err != nil {
 		return fmt.Errorf("config: failed to expand path: %w", err)

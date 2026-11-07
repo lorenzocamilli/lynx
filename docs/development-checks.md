@@ -117,3 +117,59 @@ Their query editor follows these rules:
 Nine regression cases cover escaped delimiters/percent text, fragments, repeated
 keys, empty values, Unicode, malformed input and placeholder rows. These are
 shared-helper tests, not interactive browser acceptance of either editor.
+
+## Application configuration contract (#30)
+
+`Config.Validate` is shared by YAML loading, saving, and the settings API:
+
+- `host`: an ASCII hostname or unbracketed IP address (IPv4/IPv6), without a
+  port, URL scheme, path or whitespace. Validation does not resolve DNS or
+  guarantee that binding will succeed. Non-loopback binding remains unsafe;
+  see `SECURITY.md`.
+- `port`: integer from 1 through 65535.
+- `maxBodyBytes`: positive int64 byte count per logged body. Zero/negative values
+  are invalid, not an unlimited-capture option. This is a logging limit, not an
+  interception-memory or forwarded-traffic limit (#32 remains separate).
+- `logLevel`: exactly `debug`, `info`, `warn`, or `error`.
+- `redactHeaders`: valid HTTP header names; an empty list disables redaction.
+
+Missing YAML fields inherit defaults. Unknown/duplicate YAML fields and invalid
+values now fail startup with an error rather than being ignored. Invalid saves
+are rejected before touching the existing configuration file. This intentionally
+also rejects formerly accepted unsupported log levels and malformed values.
+
+`GET /api/settings` reads the saved configuration file, not the startup copy.
+`POST /api/settings` replaces it with a complete config JSON object (all fields
+except `redactHeaders` are required). It rejects unknown fields, non-object or
+trailing JSON, invalid types/values, and bodies larger than 64 KiB. Validation
+errors return 400 with field-oriented text; oversized bodies return 413; storage
+failures return 500 with an actionable message without exposing filesystem paths.
+Local API reads/writes are serialized; this does not coordinate external file
+editors or make config persistence power-loss atomic.
+
+Both methods return the saved config in the original top-level shape, plus:
+
+```json
+{
+  "host": "127.0.0.1",
+  "port": 9090,
+  "maxBodyBytes": 10485760,
+  "logLevel": "info",
+  "redactHeaders": null,
+  "effective": {
+    "host": "127.0.0.1",
+    "port": 8080,
+    "maxBodyBytes": 10485760,
+    "logLevel": "info",
+    "redactHeaders": null
+  },
+  "restartRequired": true
+}
+```
+
+`effective` is the immutable startup configuration. The API never implies hot
+reload: reverting saved settings to the effective values clears restartRequired;
+starting a new process with the saved values also clears it. Empty and null
+redaction lists compare equally. The UI edits only the saved top-level fields,
+shows the effective configuration separately, and displays server error messages.
+The restart warning is recovered on page load, not just shown after a save.

@@ -182,10 +182,13 @@ validation. Interactive browser DNS rebinding is not claimed verified.
   Unicode and malformed targets. Structured form-edit normalization and raw URL
   limitations are documented in `docs/development-checks.md`. Interactive
   Sender/Intercept browser acceptance remains unverified.
-- Settings POST writes disk while GET keeps serving startup `cfg`. Validation is
-  duplicated/incomplete; unknown JSON fields and nonpositive body caps are not
-  consistently rejected. Centralize validation and distinguish saved settings
-  from currently effective settings.
+- Issue #30 is implemented locally: shared config validation covers load/save/API,
+  strict payloads and positive body caps. Settings GET/POST return saved fields
+  alongside immutable effective settings and a computed restart requirement.
+  The UI displays both states and surfaces server failures. Backend tests cover
+  invalid load/save/API input, concurrent access, restart/revert behavior and
+  persistence failures; interactive browser acceptance remains unverified. See
+  `docs/development-checks.md` for the API contract and compatibility changes.
 - UI mutations/clipboard actions frequently lack error handling. "Drop all"
   cancels requests even for response-phase items and can leave its loading flag
   set on failure. Handle both phases and restore UI state in `finally`.
@@ -366,3 +369,26 @@ remain outstanding. Nothing here records a passing hosted job or closes #45/#25;
 publication alone does not establish release readiness. `make build` also succeeds
 with Go 1.26.10, producing the real embedded static UI/binary, and
 `./lynx --version` reports the dirty development version without starting services.
+
+### Issue #30 — configuration state and validation follow-up
+
+Local verification on Go **1.26.10** and Node.js **22.23.4**: `make check` passes
+(Go build/tests/race/vet, clean frontend install, lint/typecheck and nine URL
+regression tests); `make lint-go` reports **0 issues**; the ten-page admin static
+export and `git diff --check` pass. Backend settings coverage includes load/save
+validation parity, unknown/duplicate YAML fields, omitted YAML defaults, API
+unknown/trailing/non-object/oversized input, invalid types/values, disk failures,
+concurrent API access, every restart-relevant field, saved/effective separation,
+reverting and simulated restart. No interactive browser acceptance, hosted CI of
+these local changes, external-editor synchronization or atomic persistence is
+claimed. Clean npm installation still reports the separately tracked **42**
+development dependency findings (8 moderate, 34 high); no audit remediation was
+attempted as part of this configuration issue.
+
+Final #30 review also releases the settings persistence lock before response
+serialization; a paused-writer regression verifies another API client can still
+read settings. Effective redaction headers have a dedicated caller-ownership
+regression. Focused settings/config race tests pass 10 repetitions on Go 1.26.10.
+Full backend build/tests/race/vet and pinned lint pass on both Go **1.26.10** and
+**1.27.3**; admin tests/lint/typecheck/static export pass again. Hosted verification
+for the resulting commit must be checked after publication.

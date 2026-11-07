@@ -37,7 +37,20 @@ interface AppConfig {
   host: string;
   port: number;
   logLevel: string;
+  maxBodyBytes: number;
   redactHeaders?: string[];
+}
+
+interface AppSettings extends AppConfig {
+  effective: AppConfig;
+  restartRequired: boolean;
+}
+
+async function readAppSettings(res: Response): Promise<AppSettings> {
+  if (!res.ok) {
+    throw new Error((await res.text()).trim() || `Settings request failed (${res.status}).`);
+  }
+  return res.json();
 }
 
 const logLevels = ["debug", "info", "warn", "error"];
@@ -119,24 +132,36 @@ export default function Settings(): JSX.Element {
   };
 
   // Application config state.
-  const [appConfig, setAppConfig] = useState<AppConfig>({ host: "127.0.0.1", port: 8080, logLevel: "info" });
+  const [appConfig, setAppConfig] = useState<AppConfig>({
+    host: "127.0.0.1",
+    port: 8080,
+    logLevel: "info",
+    maxBodyBytes: 10 * 1024 * 1024,
+  });
   // Raw comma-separated input for redactHeaders; parsed into an array on save so
   // the separator stays typeable while editing.
   const [redactHeadersInput, setRedactHeadersInput] = useState("");
   const [appConfigLoading, setAppConfigLoading] = useState(false);
   const [appConfigSaving, setAppConfigSaving] = useState(false);
+  const [effectiveConfig, setEffectiveConfig] = useState<AppConfig | null>(null);
   const [restartRequired, setRestartRequired] = useState(false);
   const [appConfigError, setAppConfigError] = useState<string | null>(null);
+
+  const applyAppSettings = ({ effective, restartRequired, ...saved }: AppSettings) => {
+    setAppConfig(saved);
+    setEffectiveConfig(effective);
+    setRestartRequired(restartRequired);
+    setRedactHeadersInput((saved.redactHeaders ?? []).join(", "));
+  };
 
   useEffect(() => {
     setAppConfigLoading(true);
     authedFetch("/api/settings")
-      .then((res) => res.json())
-      .then((data: AppConfig) => {
-        setAppConfig(data);
-        setRedactHeadersInput((data.redactHeaders ?? []).join(", "));
-      })
-      .catch(() => setAppConfigError("Failed to load application settings."))
+      .then(readAppSettings)
+      .then(applyAppSettings)
+      .catch((err: unknown) =>
+        setAppConfigError(err instanceof Error ? err.message : "Failed to load application settings.")
+      )
       .finally(() => setAppConfigLoading(false));
   }, []);
 
@@ -152,11 +177,11 @@ export default function Settings(): JSX.Element {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...appConfig, redactHeaders }),
     })
-      .then((res) => {
-        if (!res.ok) throw new Error("Server error");
-        setRestartRequired(true);
-      })
-      .catch(() => setAppConfigError("Failed to save application settings."))
+      .then(readAppSettings)
+      .then(applyAppSettings)
+      .catch((err: unknown) =>
+        setAppConfigError(err instanceof Error ? err.message : "Failed to save application settings.")
+      )
       .finally(() => setAppConfigSaving(false));
   };
 
@@ -290,13 +315,22 @@ export default function Settings(): JSX.Element {
             Application settings
           </Typography>
           <Typography paragraph color="text.secondary" sx={{ mb: 3 }}>
-            Changes to these settings take effect after restarting Lynx.
+            The form shows saved settings. Changes take effect only after restarting Lynx.
           </Typography>
 
           {restartRequired && (
-            <Alert severity="warning" sx={{ mb: 3 }} onClose={() => setRestartRequired(false)}>
+            <Alert severity="warning" sx={{ mb: 3 }}>
               Settings saved. Restart Lynx for the changes to take effect.
             </Alert>
+          )}
+
+          {effectiveConfig && (
+            <Box sx={{ mb: 3 }}>
+              <Typography variant="subtitle2">Currently effective (until restart)</Typography>
+              <Typography variant="body2" component="pre" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                {JSON.stringify(effectiveConfig, null, 2)}
+              </Typography>
+            </Box>
           )}
 
           {appConfigError && (
@@ -384,6 +418,16 @@ export default function Settings(): JSX.Element {
                 ))}
               </TextField>
               <TextField
+                label="Maximum logged body bytes"
+                helperText="Positive byte limit per captured request or response body. Does not truncate forwarded traffic."
+                type="number"
+                value={appConfig.maxBodyBytes}
+                onChange={(e) => setAppConfig((c) => ({ ...c, maxBodyBytes: Number(e.target.value) }))}
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: 1, step: 1 } }}
+                variant="outlined"
+                fullWidth
+              />
+              <TextField
                 label="Redact headers"
                 helperText="Comma-separated header names masked in stored logs (e.g. Authorization, Cookie). Leave empty to store captured traffic verbatim."
                 value={redactHeadersInput}
@@ -409,7 +453,7 @@ export default function Settings(): JSX.Element {
                   variant="contained"
                   color="primary"
                   onClick={handleAppConfigSave}
-                  disabled={appConfigSaving}
+                  disabled={appConfigSaving || !effectiveConfig}
                   startIcon={appConfigSaving ? <CircularProgress size={18} /> : undefined}
                 >
                   Save settings

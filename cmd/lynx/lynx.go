@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net"
@@ -17,7 +16,6 @@ import (
 	"github.com/mitchellh/go-homedir"
 	"go.etcd.io/bbolt"
 	"go.uber.org/zap"
-	"go.uber.org/zap/zapcore"
 
 	"github.com/lorenzocamilli/lynx/pkg/api"
 	"github.com/lorenzocamilli/lynx/pkg/config"
@@ -178,47 +176,9 @@ func run(ctx context.Context, cfg config.Config, logger *zap.Logger) error {
 		_, _ = w.Write(caCert.Raw)
 	})
 
-	// Settings REST endpoints.
-	adminRouter.Path("/api/settings").Methods(http.MethodGet).HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(cfg)
-	})
-
-	adminRouter.Path("/api/settings").Methods(http.MethodPost).HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var input config.Config
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-			http.Error(w, "invalid request body", http.StatusBadRequest)
-			return
-		}
-
-		if input.Port < 1 || input.Port > 65535 {
-			http.Error(w, "port must be between 1 and 65535", http.StatusBadRequest)
-			return
-		}
-		if input.Host == "" {
-			input.Host = loopbackIPv4
-		}
-		if input.LogLevel == "" {
-			input.LogLevel = config.DefaultLogLevel
-		}
-		if _, err := zapcore.ParseLevel(input.LogLevel); err != nil {
-			http.Error(w, "logLevel must be one of: debug, info, warn, error", http.StatusBadRequest)
-			return
-		}
-
-		if err := config.Save(config.DefaultPath, input); err != nil {
-			mainLogger.Error("Failed to save config.", zap.Error(err))
-			http.Error(w, "failed to save config", http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(input)
-	})
+	// Saved settings remain separate from this process's startup configuration.
+	settings := newSettingsHandler(config.DefaultPath, cfg, mainLogger)
+	adminRouter.Path("/api/settings").Methods(http.MethodGet, http.MethodPost).Handler(settings)
 
 	adminRouter.PathPrefix("").Handler(adminHandler)
 
