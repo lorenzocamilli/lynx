@@ -1,14 +1,17 @@
-import { KeyValuePair } from "./components/KeyValuePair";
+import type { KeyValuePair } from "./components/KeyValuePair";
 
 export function queryParamsFromURL(url: string): KeyValuePair[] {
-  const questionMarkIndex = url.indexOf("?");
+  const fragmentIndex = url.indexOf("#");
+  const target = fragmentIndex === -1 ? url : url.slice(0, fragmentIndex);
+  const questionMarkIndex = target.indexOf("?");
   if (questionMarkIndex === -1) {
     return [];
   }
 
   const queryParams: KeyValuePair[] = [];
 
-  const searchParams = new URLSearchParams(url.slice(questionMarkIndex + 1));
+  // Form-style decoding is intentionally forgiving of malformed escapes.
+  const searchParams = new URLSearchParams(target.slice(questionMarkIndex + 1));
   for (const [key, value] of searchParams) {
     queryParams.push({ key, value });
   }

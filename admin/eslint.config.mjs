@@ -79,6 +79,11 @@ const config = [
       ],
     },
   },
+  {
+    files: ["tests/**/*.test.mjs"],
+    // Test files are runner entry points, not importable application modules.
+    rules: { "import/no-unused-modules": "off" },
+  },
 ];
 
 export default config;

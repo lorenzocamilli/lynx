@@ -1,28 +1,22 @@
-import { KeyValuePair } from "./components/KeyValuePair";
+import type { KeyValuePair } from "./components/KeyValuePair";
 
 function updateURLQueryParams(url: string, queryParams: KeyValuePair[]) {
-  // Note: We don't use the `URL` interface, because we're potentially dealing
-  // with malformed/incorrect URLs, which would yield TypeErrors when constructed
-  // via `URL`.
-  let newURL = url;
-
-  const questionMarkIndex = url.indexOf("?");
-  if (questionMarkIndex !== -1) {
-    newURL = newURL.slice(0, questionMarkIndex);
-  }
+  // Split text rather than constructing URL: request editors accept malformed
+  // and relative targets. A fragment's '?' never starts the query.
+  const fragmentIndex = url.indexOf("#");
+  const fragment = fragmentIndex === -1 ? "" : url.slice(fragmentIndex);
+  const target = fragmentIndex === -1 ? url : url.slice(0, fragmentIndex);
+  const questionMarkIndex = target.indexOf("?");
+  const base = questionMarkIndex === -1 ? target : target.slice(0, questionMarkIndex);
 
   const searchParams = new URLSearchParams();
   for (const { key, value } of queryParams.filter(({ key }) => key !== "")) {
     searchParams.append(key, value);
   }
 
-  const rawQueryParams = decodeURI(searchParams.toString());
-
-  if (rawQueryParams == "") {
-    return newURL;
-  }
-
-  return newURL + "?" + rawQueryParams;
+  // Values are decoded editor text; keep the serializer's escaping intact.
+  const query = searchParams.toString();
+  return base + (query === "" ? "" : "?" + query) + fragment;
 }
 
 export default updateURLQueryParams;

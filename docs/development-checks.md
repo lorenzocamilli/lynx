@@ -78,3 +78,42 @@ Go 1.27.3. Full functional/race/vet runs and the upgrade/legacy database tests
 are recorded in `CODEBASE_REVIEW.md`. Hosted CI must still run after review and
 publication: a local pass does **not** satisfy #45's passing-hosted-job criterion.
 The Admin audit gate is separate from Go lint.
+
+### Hosted verification follow-up
+
+Hosted runs for commit `aa588275ae9c773aa871a3bb2a720b00919e7647` now pass:
+[Lint 41916443633](https://github.com/lorenzocamilli/lynx/actions/runs/41916443633)
+(Admin and both Go lanes),
+[Build and Test 41916443342](https://github.com/lorenzocamilli/lynx/actions/runs/41916443342)
+and [CodeQL 41916443343](https://github.com/lorenzocamilli/lynx/actions/runs/41916443343).
+This supersedes the pending-hosted-verification note above for that commit only;
+it is not release acceptance or a passing hosted run of subsequent edits.
+
+## Admin query editing regression checks (#29)
+
+Run `cd admin && npm test` for the Node test runner against the actual TypeScript
+URL helpers, compiled with the existing TypeScript dependency. No test runtime
+package is added. Run `npm run lint`, `npm run typecheck` and `npm run export`
+separately. The test command is also part of `make check` and the admin CI job.
+
+Sender and Intercept both use `queryParamsFromURL` and `updateURLQueryParams`.
+Their query editor follows these rules:
+
+- The first literal `#` begins the fragment; only a `?` before it starts a query.
+  Editing preserves the path and entire fragment verbatim, even for relative or
+  malformed URL targets; no absolute-URL validation or normalization is applied.
+- Editor cells contain decoded text. `URLSearchParams` decodes/encodes once,
+  preserves repeated-key order and empty values, and escapes delimiters in keys
+  and values. Serialization is never decoded afterward.
+- Structured edits normalize form encoding: spaces become `+`, literal plus
+  becomes `%2B`, bare keys become `key=`, and escape spelling may change.
+  Malformed percent escapes are tolerated as text; invalid UTF-8 becomes U+FFFD
+  when decoded. Thus the structured editor is not a byte-exact malformed-query
+  editor. Use the URL field directly when exact raw query bytes are required.
+- Empty-key editor rows remain placeholders and are omitted on serialization,
+  preserving the existing UI convention. An empty query is removed; an empty
+  fragment delimiter is retained.
+
+Nine regression cases cover escaped delimiters/percent text, fragments, repeated
+keys, empty values, Unicode, malformed input and placeholder rows. These are
+shared-helper tests, not interactive browser acceptance of either editor.

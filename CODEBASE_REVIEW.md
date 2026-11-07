@@ -176,9 +176,12 @@ validation. Interactive browser DNS rebinding is not claimed verified.
   nonexistent `Project.type` field in handwritten fragments. Reset/invalidate
   project-dependent results consistently and test switching between populated
   projects, including sender history and interception settings.
-- Request URL helpers decode an already encoded query and mishandle fragments.
-  Preserve escaped delimiters and fragments; test `%26`, `%23`, repeated keys,
-  Unicode and malformed URLs before refactoring the duplicated editing code.
+- Issue #29 is implemented locally: shared URL helpers retain serialized query
+  escaping and preserve fragments, including fragment-only question marks. Nine
+  regression tests cover delimiters, percent text, repeated keys, empty values,
+  Unicode and malformed targets. Structured form-edit normalization and raw URL
+  limitations are documented in `docs/development-checks.md`. Interactive
+  Sender/Intercept browser acceptance remains unverified.
 - Settings POST writes disk while GET keeps serving startup `cfg`. Validation is
   duplicated/incomplete; unknown JSON fields and nonpositive body caps are not
   consistently rejected. Centralize validation and distinguish saved settings
