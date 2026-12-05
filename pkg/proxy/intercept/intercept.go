@@ -18,6 +18,7 @@ import (
 )
 
 var (
+	ErrServiceClosed    = errors.New("intercept: service is shutting down")
 	ErrQueueFull        = errors.New("intercept: pending queue resource limit reached; forward/drop pending items before retrying")
 	ErrRequestAborted   = errors.New("intercept: request was aborted")
 	ErrRequestNotFound  = errors.New("intercept: request not found")
@@ -55,6 +56,7 @@ type Item struct {
 
 type Service struct {
 	mu          sync.RWMutex
+	closed      bool
 	settings    Settings
 	version     uint64
 	requests    map[ulid.ULID]*Request
@@ -101,10 +103,10 @@ func (svc *Service) emit(t sse.EventType) {
 	}
 }
 
-func (svc *Service) settingsSnapshot() (Settings, uint64) {
+func (svc *Service) settingsSnapshot() (Settings, uint64, bool) {
 	svc.mu.RLock()
 	defer svc.mu.RUnlock()
-	return svc.settings, svc.version
+	return svc.settings, svc.version, svc.closed
 }
 
 // RequestModifier intercepts requests before invoking the next modifier.
@@ -140,7 +142,10 @@ func (svc *Service) InterceptRequest(ctx context.Context, req *http.Request) (*h
 		svc.logger.Errorw("Failed to intercept: context doesn't have an ID.")
 		return req, nil
 	}
-	settings, version := svc.settingsSnapshot()
+	settings, version, closed := svc.settingsSnapshot()
+	if closed {
+		return nil, ErrServiceClosed
+	}
 	explicitResponse, _ := ShouldInterceptResponseFromContext(ctx)
 	if !settings.RequestsEnabled && !settings.ResponsesEnabled && !explicitResponse {
 		return req, nil
@@ -169,6 +174,10 @@ func (svc *Service) InterceptRequest(ctx context.Context, req *http.Request) (*h
 			}
 		}
 		svc.mu.Lock()
+		if svc.closed {
+			svc.mu.Unlock()
+			return nil, ErrServiceClosed
+		}
 		if version != svc.version {
 			// Settings changed during body preparation/filtering. Reevaluate
 			// rather than registering a stale item after a disable/clear.
@@ -270,6 +279,17 @@ func (svc *Service) ClearRequests() {
 
 func (svc *Service) ClearResponses() {
 	svc.mu.Lock()
+	svc.clearResponses()
+	svc.mu.Unlock()
+	svc.emit(sse.EventIntercepted)
+}
+
+// Shutdown permanently closes admission and aborts both pending queues.
+func (svc *Service) Shutdown() {
+	svc.mu.Lock()
+	svc.closed = true
+	svc.version++
+	svc.clearRequests()
 	svc.clearResponses()
 	svc.mu.Unlock()
 	svc.emit(sse.EventIntercepted)
@@ -392,7 +412,10 @@ func (svc *Service) InterceptResponse(ctx context.Context, res *http.Response) (
 	if specified && !explicit {
 		return res, nil
 	}
-	settings, version := svc.settingsSnapshot()
+	settings, version, closed := svc.settingsSnapshot()
+	if closed {
+		return nil, ErrServiceClosed
+	}
 	if !settings.ResponsesEnabled && !explicit {
 		return res, nil
 	}
@@ -418,6 +441,10 @@ func (svc *Service) InterceptResponse(ctx context.Context, res *http.Response) (
 			}
 		}
 		svc.mu.Lock()
+		if svc.closed {
+			svc.mu.Unlock()
+			return nil, ErrServiceClosed
+		}
 		if version != svc.version {
 			settings, version = svc.settings, svc.version
 			svc.mu.Unlock()

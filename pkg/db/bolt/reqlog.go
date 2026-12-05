@@ -174,7 +174,13 @@ func (db *Database) StoreRequestLog(ctx context.Context, reqLog reqlog.RequestLo
 }
 
 func (db *Database) StoreResponseLog(ctx context.Context, projectID, reqLogID ulid.ULID, resLog reqlog.ResponseLog) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	err := db.bolt.Update(func(txn *bolt.Tx) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		b, err := requestLogsBucket(txn, projectID)
 		if err != nil {
 			return fmt.Errorf("failed to get request logs bucket: %w", err)

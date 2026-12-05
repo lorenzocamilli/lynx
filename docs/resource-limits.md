@@ -50,7 +50,7 @@ buffering. Cancellation does not undo a request already received by the target.
 Inspection rejects an already-canceled request before reading. Network streams
 remain subject to net/http cancellation behavior; arbitrary custom `io.Reader`
 implementations cannot be forcibly interrupted by a byte limit. Slow/stalled
-streams and shutdown remain separate lifecycle concerns (#33).
+streams and shutdown use the separate [lifecycle contract](shutdown.md) (#33).
 
 Queue payload accounting does not include Go object/header overhead, bodies
 being prepared concurrently before admission, or caller-owned clones. The list

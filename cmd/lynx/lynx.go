@@ -3,13 +3,16 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -32,8 +35,8 @@ import (
 var version = "0.0.0"
 
 const (
-	// shutdownTimeout bounds how long graceful shutdown waits for in-flight
-	// connections to drain before the process exits.
+	// shutdownTimeout bounds the shared serving/handler/persistence teardown
+	// budget. A timeout returns an error; late cleanup still owns the database.
 	shutdownTimeout = 10 * time.Second
 
 	// readHeaderTimeout bounds how long the server waits for request headers.
@@ -41,58 +44,82 @@ const (
 )
 
 func run(ctx context.Context, cfg config.Config, logger *zap.Logger) error {
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Restore default signal behavior once shutdown starts, so a second
+	// interrupt can force termination even if storage is unresponsive.
+	restore := context.AfterFunc(ctx, stop)
+	defer restore()
+	dataDir, err := homedir.Expand("~/.lynx")
+	if err != nil {
+		return fmt.Errorf("expand application data directory: %w", err)
+	}
+	return runWithDataDir(ctx, cfg, logger, dataDir)
+}
 
+// runWithDataDir keeps startup tests isolated from the operator's token/CA/DB.
+func runWithDataDir(ctx context.Context, cfg config.Config, logger *zap.Logger, dataDir string) (err error) {
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("invalid configuration: %w", err)
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
 	mainLogger := logger.Named("main")
 
 	host := cfg.Host
-	if host == "" {
-		host = loopbackIPv4
-	}
 	addr := net.JoinHostPort(host, strconv.Itoa(cfg.Port))
 	url := "http://" + addr
-
-	caCertFile, err := homedir.Expand("~/.lynx/lynx_cert.pem")
+	// Bind synchronously: report failure before creating persistent state.
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
-		mainLogger.Fatal("Failed to expand CA certificate filepath.", zap.Error(err))
+		return fmt.Errorf("listen on %s: %w", addr, err)
 	}
+	defer listener.Close()
 
-	caKeyFile, err := homedir.Expand("~/.lynx/lynx_key.pem")
+	caCertFile := filepath.Join(dataDir, "lynx_cert.pem")
+	caKeyFile := filepath.Join(dataDir, "lynx_key.pem")
+	dbFilePath := filepath.Join(dataDir, "lynx.db")
+	adminToken, err := loadOrCreateToken(filepath.Join(dataDir, "token"))
 	if err != nil {
-		mainLogger.Fatal("Failed to expand CA private key filepath.", zap.Error(err))
-	}
-
-	dbFilePath, err := homedir.Expand("~/.lynx/lynx.db")
-	if err != nil {
-		mainLogger.Fatal("Failed to expand database path.", zap.Error(err))
-	}
-
-	adminToken, err := loadOrCreateToken("~/.lynx/token")
-	if err != nil {
-		mainLogger.Fatal("Failed to load or create admin token.", zap.Error(err))
+		return fmt.Errorf("load or create admin token: %w", err)
 	}
 
 	caCert, caKey, err := proxy.LoadOrCreateCA(caKeyFile, caCertFile)
 	if err != nil {
-		mainLogger.Fatal("Failed to load or create CA key pair.", zap.Error(err))
+		return fmt.Errorf("load or create CA key pair: %w", err)
 	}
 
 	dbLogger := logger.Named("boltdb").Sugar()
 	boltOpts := *bbolt.DefaultOptions
+	boltOpts.Timeout = shutdownTimeout
 	boltOpts.Logger = &bolt.Logger{SugaredLogger: dbLogger}
 
 	boltDB, err := bolt.OpenDatabase(dbFilePath, &boltOpts)
 	if err != nil {
-		mainLogger.Fatal("Failed to open database.", zap.Error(err))
+		return fmt.Errorf("open database: %w", err)
 	}
-	defer boltDB.Close()
+	setupOwnsDB := true
+	var reqLogService *reqlog.Service
+	var p *proxy.Proxy
+	defer func() {
+		if !setupOwnsDB {
+			return
+		}
+		if p != nil {
+			err = errors.Join(err, p.Shutdown(context.Background()))
+		}
+		if reqLogService != nil {
+			err = errors.Join(err, reqLogService.Shutdown(context.Background()))
+		}
+		err = errors.Join(err, boltDB.Close())
+	}()
 
 	scope := &scope.Scope{}
 
 	broadcaster := sse.NewBroadcaster()
 
-	reqLogService := reqlog.NewService(reqlog.Config{
+	reqLogService = reqlog.NewService(reqlog.Config{
 		Scope:         scope,
 		Repository:    boltDB,
 		Logger:        logger.Named("reqlog").Sugar(),
@@ -120,16 +147,16 @@ func run(ctx context.Context, cfg config.Config, logger *zap.Logger) error {
 		Scope:            scope,
 	})
 	if err != nil {
-		mainLogger.Fatal("Failed to create new projects service.", zap.Error(err))
+		return fmt.Errorf("create projects service: %w", err)
 	}
 
-	p, err := proxy.NewProxy(proxy.Config{
+	p, err = proxy.NewProxy(proxy.Config{
 		CACert: caCert,
 		CAKey:  caKey,
 		Logger: logger.Named("proxy").Sugar(),
 	})
 	if err != nil {
-		mainLogger.Fatal("Failed to create new proxy.", zap.Error(err))
+		return fmt.Errorf("create proxy: %w", err)
 	}
 
 	p.UseRequestModifier(reqLogService.RequestModifier)
@@ -139,7 +166,7 @@ func run(ctx context.Context, cfg config.Config, logger *zap.Logger) error {
 
 	fsSub, err := fs.Sub(adminContent, "admin")
 	if err != nil {
-		mainLogger.Fatal("Failed to construct file system subtree from admin dir.", zap.Error(err))
+		return fmt.Errorf("construct admin file system: %w", err)
 	}
 
 	adminHandler := http.FileServer(http.FS(fsSub))
@@ -177,7 +204,7 @@ func run(ctx context.Context, cfg config.Config, logger *zap.Logger) error {
 	})
 
 	// Saved settings remain separate from this process's startup configuration.
-	settings := newSettingsHandler(config.DefaultPath, cfg, mainLogger)
+	settings := newSettingsHandler(filepath.Join(dataDir, "config.yaml"), cfg, mainLogger)
 	adminRouter.Path("/api/settings").Methods(http.MethodGet, http.MethodPost).Handler(settings)
 
 	adminRouter.PathPrefix("").Handler(adminHandler)
@@ -193,29 +220,14 @@ func run(ctx context.Context, cfg config.Config, logger *zap.Logger) error {
 		ErrorLog:          zap.NewStdLog(logger.Named("http")),
 	}
 
-	go func() {
-		mainLogger.Info(fmt.Sprintf("Lynx (v%v) is running on %v ...", version, addr))
-		mainLogger.Info(fmt.Sprintf("\x1b[%dm%s\x1b[0m", uint8(32), "Get started at "+url))
-		mainLogger.Info(fmt.Sprintf("Admin token: %s", adminToken))
+	mainLogger.Info(fmt.Sprintf("Lynx (v%v) is running on %v ...", version, addr))
+	mainLogger.Info(fmt.Sprintf("\x1b[%dm%s\x1b[0m", uint8(32), "Get started at "+url))
+	mainLogger.Info(fmt.Sprintf("Admin token: %s", adminToken))
 
-		err := httpServer.ListenAndServe()
-		if err != http.ErrServerClosed {
-			mainLogger.Fatal("HTTP server closed unexpected.", zap.Error(err))
-		}
-	}()
-
-	<-ctx.Done()
-	stop()
-
-	mainLogger.Info("Shutting down HTTP server. Press Ctrl+C to force quit.")
-
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-	defer cancel()
-
-	err = httpServer.Shutdown(shutdownCtx)
-	if err != nil {
-		return fmt.Errorf("failed to shutdown HTTP server: %w", err)
+	setupOwnsDB = false // runtime now owns database closure, including timeouts.
+	app := serverRuntime{
+		server: httpServer, proxy: p, intercept: interceptService,
+		logs: reqLogService, closeDB: boltDB.Close,
 	}
-
-	return nil
+	return app.serve(ctx, listener)
 }

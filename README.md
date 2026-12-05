@@ -89,6 +89,14 @@ inspection/replay limit; oversized editable bodies fail closed. Sender responses
 are stored as a bounded prefix. See [resource policies](docs/resource-limits.md)
 for queue/query limits, pagination and historical-capture limitations.
 
+## Stopping Lynx
+
+Use Ctrl+C (or SIGTERM on Unix). Lynx cancels active traffic, disconnects tunnels
+and pending interceptions, and drains accepted response-log writes before closing
+the database, with a shared 10-second shutdown budget. Forced/deadline termination
+may lose in-flight work. See the [shutdown contract](docs/shutdown.md) for ordering,
+error handling and deferred-cleanup limitations.
+
 ## Protocol upgrades and WebSockets
 
 Lynx forwards HTTP `101 Switching Protocols` connections bidirectionally. The

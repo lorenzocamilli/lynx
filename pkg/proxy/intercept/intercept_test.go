@@ -81,16 +81,21 @@ func TestRequestModifier(t *testing.T) {
 		*req = *req.WithContext(ctx)
 		*req = *req.WithContext(proxy.WithRequestID(req.Context(), reqID))
 
+		// Prepare edits before transferring the live request to the modifier.
+		modReq := req.Clone(req.Context())
+		modReq.Header.Set("X-Foo", "bar")
 		next := func(req *http.Request) {}
-		go svc.RequestModifier(next)(req)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			svc.RequestModifier(next)(req)
+		}()
+		defer func() { cancel(); <-done }()
 
 		// Poll instead of guessing a fixed sleep duration, so cancel() can't
 		// fire before the request is even registered.
 		waitForPendingItem(t, svc)
 		cancel()
-
-		modReq := req.Clone(req.Context())
-		modReq.Header.Set("X-Foo", "bar")
 
 		// Cleanup can remove the item before this lookup (NotFound), or
 		// cancellation can be detected during mutation (Done). Both reject
@@ -198,6 +203,10 @@ func TestResponseModifier(t *testing.T) {
 		}
 		res.Header.Add("X-Foo", "foo")
 
+		modRes := *res
+		modRes.Header = make(http.Header)
+		modRes.Header.Set("X-Foo", "bar")
+
 		var modErr error
 		var wg sync.WaitGroup
 		wg.Add(1)
@@ -210,10 +219,6 @@ func TestResponseModifier(t *testing.T) {
 
 		waitForPendingItem(t, svc)
 		cancel()
-
-		modRes := *res
-		modRes.Header = make(http.Header)
-		modRes.Header.Set("X-Foo", "bar")
 
 		// As with requests, cancellation may be detected either during
 		// lookup or during mutation; both outcomes reject forwarding.

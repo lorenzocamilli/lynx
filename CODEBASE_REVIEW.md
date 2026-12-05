@@ -206,12 +206,17 @@ for policies, tests, cancellation semantics and historical-record limitations.
 These are not a global memory/disk/concurrency guarantee; interactive browser
 acceptance remains part of #38.
 
-Startup uses `logger.Fatal` inside the reusable `run` function and serving
-background goroutine. Shutdown handles Interrupt but not SIGTERM, doesn't track
-hijacked tunnels, and doesn't drain asynchronous response-log writes. Separate
-setup/serve/teardown, return errors, and test cancellation, bind failures, and
-graceful termination. CA persistence
-is implemented in #34 (see verification below).
+Issue #33 is implemented: startup/serving errors return to the CLI, listener
+binding is synchronous, and Interrupt/SIGTERM/parent cancellation stop handler
+and interception admission. Proxy lifetime contexts and tracked hijacks close
+CONNECT and HTTP 101 connections. Accepted async response writes are registered,
+drained/canceled explicitly, and errors are reported. Database closure waits for
+request producers and writers; deadline failures defer closure instead of closing
+a live repository. Real Unix signal, tunnel, SSE, interception, write-drain and
+timeout-ordering regressions are included. See `docs/shutdown.md` for the shared
+10-second budget, deferred cleanup and forced-exit limitations. Native platform/
+container/browser acceptance remains separate. CA persistence is implemented in
+#34 (see verification below).
 
 ### 6. Maintainability after correctness fixes
 

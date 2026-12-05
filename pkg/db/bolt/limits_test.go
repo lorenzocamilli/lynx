@@ -92,3 +92,27 @@ func TestRepositoryListLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestCanceledResponseWriteDoesNotCommit(t *testing.T) {
+	db, err := bolt.OpenDatabase(filepath.Join(t.TempDir(), "cancel.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	projectID, requestID := ulid.ULID{1}, ulid.ULID{2}
+	if err := db.UpsertProject(t.Context(), proj.Project{ID: projectID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.StoreRequestLog(t.Context(), reqlog.RequestLog{ID: requestID, ProjectID: projectID}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := db.StoreResponseLog(ctx, projectID, requestID, reqlog.ResponseLog{StatusCode: 200}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+	stored, err := db.FindRequestLogByID(t.Context(), projectID, requestID)
+	if err != nil || stored.Response != nil {
+		t.Fatalf("canceled write changed the record: %+v %v", stored, err)
+	}
+}

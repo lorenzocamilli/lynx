@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oklog/ulid"
@@ -35,6 +36,15 @@ const (
 // Proxy implements http.Handler and offers MITM behaviour for modifying
 // HTTP requests and responses.
 type Proxy struct {
+	mu          sync.Mutex
+	stopping    bool
+	ctx         context.Context //nolint:containedctx // Service-owned lifetime cancels every in-flight proxy operation.
+	cancel      context.CancelFunc
+	handlers    sync.WaitGroup
+	done        chan struct{}
+	connections map[net.Conn]struct{}
+	transport   *http.Transport
+
 	certConfig *CertConfig
 	handler    http.Handler
 	logger     log.Logger
@@ -57,7 +67,12 @@ func NewProxy(cfg Config) (*Proxy, error) {
 		return nil, err
 	}
 
+	lifetime, cancel := context.WithCancel(context.Background())
 	p := &Proxy{
+		ctx:          lifetime,
+		cancel:       cancel,
+		done:         make(chan struct{}),
+		connections:  make(map[net.Conn]struct{}),
 		certConfig:   certConfig,
 		reqModifiers: make([]RequestModifyMiddleware, 0),
 		resModifiers: make([]ResponseModifyMiddleware, 0),
@@ -85,6 +100,7 @@ func NewProxy(cfg Config) (*Proxy, error) {
 		DisableCompression: true,
 	}
 
+	p.transport = transport
 	p.handler = &httputil.ReverseProxy{
 		Transport: transport,
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -102,13 +118,29 @@ func NewProxy(cfg Config) (*Proxy, error) {
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	if p.stopping {
+		p.mu.Unlock()
+		http.Error(w, "proxy is shutting down", http.StatusServiceUnavailable)
+		return
+	}
+	p.handlers.Add(1)
+	p.mu.Unlock()
+	defer p.handlers.Done()
+	ctx, cancel := context.WithCancel(r.Context())
+	stop := context.AfterFunc(p.ctx, cancel)
+	defer stop()
+	defer cancel()
+	*r = *r.WithContext(ctx)
+	w = trackingWriter{ResponseWriter: w, proxy: p}
+
 	if r.Method == http.MethodConnect {
-		p.handleConnect(w)
+		p.handleConnect(w, r)
 		return
 	}
 
 	reqID := ulid.MustNew(ulid.Timestamp(time.Now()), ulidEntropy)
-	ctx := context.WithValue(r.Context(), reqIDKey, reqID)
+	ctx = context.WithValue(r.Context(), reqIDKey, reqID)
 	*r = *r.WithContext(ctx)
 
 	p.handler.ServeHTTP(w, r)
@@ -223,7 +255,7 @@ func RequestDurationFromContext(ctx context.Context) (time.Duration, bool) {
 // handleConnect hijacks the incoming HTTP request and sets up an HTTP tunnel.
 // During the TLS handshake with the client, we use the proxy's CA config to
 // create a certificate on-the-fly.
-func (p *Proxy) handleConnect(w http.ResponseWriter) {
+func (p *Proxy) handleConnect(w http.ResponseWriter, req *http.Request) {
 	hj, ok := w.(http.Hijacker)
 	if !ok {
 		p.logger.Errorw("ResponseWriter is not a http.Hijacker.",
@@ -246,7 +278,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter) {
 	defer clientConn.Close()
 
 	// Secure connection to client.
-	tlsConn, err := p.clientTLSConn(clientConn)
+	tlsConn, err := p.clientTLSConn(req.Context(), clientConn)
 	if err != nil {
 		p.logger.Errorw("Securing client connection failed.",
 			"error", err,
@@ -261,7 +293,11 @@ func (p *Proxy) handleConnect(w http.ResponseWriter) {
 	// One-shot listener wrapping a single already-established, hijacked MITM
 	// connection. http.Server read/write timeouts would break streamed and
 	// long-lived proxied responses, so they are intentionally omitted here.
-	err = http.Serve(l, p) //nolint:gosec // G114: timeouts unsuitable for a hijacked tunnel
+	tunnelServer := &http.Server{ //nolint:gosec // Connection-owned stream; shutdown closes the tracked hijack and cancels this base context.
+		Handler:     p,
+		BaseContext: func(net.Listener) context.Context { return req.Context() },
+	}
+	err = tunnelServer.Serve(l)
 	if err != nil && !errors.Is(err, ErrAlreadyAccepted) {
 		p.logger.Errorw("Serving HTTP request failed.",
 			"error", err)
@@ -270,11 +306,11 @@ func (p *Proxy) handleConnect(w http.ResponseWriter) {
 	<-clientConnNotify.closed
 }
 
-func (p *Proxy) clientTLSConn(conn net.Conn) (*tls.Conn, error) {
+func (p *Proxy) clientTLSConn(ctx context.Context, conn net.Conn) (*tls.Conn, error) {
 	tlsConfig := p.certConfig.TLSConfig()
 
 	tlsConn := tls.Server(conn, tlsConfig)
-	if err := tlsConn.Handshake(); err != nil { //nolint:noctx // Hijacked-tunnel lifetime is connection-owned; context-aware shutdown is tracked in #33.
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		tlsConn.Close()
 		return nil, fmt.Errorf("handshake error: %w", err)
 	}

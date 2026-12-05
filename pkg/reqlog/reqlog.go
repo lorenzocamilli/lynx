@@ -69,6 +69,14 @@ type ResponseLog struct {
 }
 
 type Service struct {
+	writeMu      sync.Mutex
+	writes       sync.WaitGroup
+	writesClosed bool
+	writesDone   chan struct{}
+	writeCtx     context.Context //nolint:containedctx // Service-owned context cancels asynchronous persistence on shutdown timeout.
+	cancelWrites context.CancelFunc
+	writeErr     error
+
 	projectMu                *sync.RWMutex
 	mu                       sync.RWMutex
 	bypassOutOfScopeRequests bool
@@ -105,7 +113,11 @@ func NewService(cfg Config) *Service {
 	if maxBody <= 0 {
 		maxBody = 10 * 1024 * 1024
 	}
+	writeCtx, cancelWrites := context.WithCancel(context.Background())
 	s := &Service{
+		writeCtx:        writeCtx,
+		cancelWrites:    cancelWrites,
+		writesDone:      make(chan struct{}),
 		projectMu:       &sync.RWMutex{},
 		findReqsFilter:  FindRequestsFilter{ProjectID: cfg.ActiveProjectID},
 		activeProjectID: cfg.ActiveProjectID,
@@ -355,16 +367,7 @@ func (svc *Service) ResponseModifier(next proxy.ResponseModifyFunc) proxy.Respon
 		resLog.BodyTruncated = resLog.BodyTruncated || truncated
 		redactHeaders(resLog.Header, svc.redactHeaders)
 
-		go func() {
-			if err := svc.repo.StoreResponseLog(context.Background(), projectID, reqLogID, resLog); err != nil {
-				svc.logger.Errorw("Failed to store response log.", "error", err)
-			} else {
-				svc.logger.Debugw("Stored response log.", "reqLogID", reqLogID.String())
-				svc.emit(sse.EventResponseLog)
-			}
-		}()
-
-		return nil
+		return svc.storeResponse(projectID, reqLogID, resLog)
 	}
 }
 

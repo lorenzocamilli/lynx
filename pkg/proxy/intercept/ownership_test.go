@@ -409,3 +409,28 @@ func TestResponseOverrideAndClosedLiveRequestBody(t *testing.T) {
 		})
 	}
 }
+
+func TestShutdownAbortsPendingAndClosesAdmission(t *testing.T) {
+	for _, response := range []bool{false, true} {
+		svc := intercept.NewService(intercept.Config{RequestsEnabled: !response, ResponsesEnabled: response})
+		req := httptest.NewRequest(http.MethodPost, "http://example.com", strings.NewReader("payload"))
+		req = req.WithContext(proxy.WithRequestID(req.Context(), ulid.ULID{1}))
+		done := make(chan error, 1)
+		if response {
+			res := &http.Response{Request: req, Body: io.NopCloser(strings.NewReader("response")), Header: make(http.Header)}
+			go func() { done <- interceptResponseAndClose(req.Context(), svc, res) }()
+		} else {
+			go func() { _, err := svc.InterceptRequest(req.Context(), req); done <- err }()
+		}
+		waitForPendingItem(t, svc)
+		svc.Shutdown()
+		svc.Shutdown()
+		waitInterceptResult(t, done, intercept.ErrRequestAborted)
+		if len(svc.Items()) != 0 {
+			t.Fatal("shutdown left pending entries")
+		}
+		if _, err := svc.InterceptRequest(req.Context(), req); !errors.Is(err, intercept.ErrServiceClosed) {
+			t.Fatalf("reopened admission: %v", err)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package bolt
 
 import (
+	"errors"
 	"fmt"
 
 	bolt "go.etcd.io/bbolt"
@@ -18,7 +19,11 @@ func OpenDatabase(path string, opts *bolt.Options) (*Database, error) {
 		return nil, fmt.Errorf("bolt: failed to open database: %w", err)
 	}
 
-	return DatabaseFromBoltDB(db)
+	database, err := DatabaseFromBoltDB(db)
+	if err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	return database, nil
 }
 
 // Close closes the underlying Bolt database.

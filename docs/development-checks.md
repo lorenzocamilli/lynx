@@ -62,8 +62,14 @@ The final explicit policy and source fixes are:
 | Repeated literals | Name the shared production loopback literal; ignore test literals when counting duplicates. Tests retain readable protocol/fixture values without inflating production counts. |
 | G110 fixture extraction | Bound the 64 KiB synthetic database fixture to 1 MiB, reject overflow and check write/close errors. This is not evidence of a production decompression exploit. |
 | `__schema` JSON tag | Keep the required introspection wire name with a line-scoped style exception. |
-| noctx | Real HTTP requests use context. Only in-memory `httptest.NewRequest` diagnostics are excluded in test files. Existing connection-owned TLS handshake has a line-scoped exception pending tunnel-lifecycle work in #33; no cancellation behavior is silently changed here. |
+| noctx | Real HTTP requests use context. Only in-memory `httptest.NewRequest` diagnostics are excluded in test files. The #33 tunnel lifecycle now supplies context-aware TLS handshakes and removes that earlier noctx exception. |
 | Stale suppressions | Remove unused gosec/unparam directives; retain unused-suppression analysis. |
+
+The #33 service-owned proxy/persistence contexts have line-scoped `containedctx`
+explanations. Its deferred teardown has a line-scoped G118 exception: cleanup must
+outlive canceled requests before repository closure. Security checks remain
+enabled; the caller-facing shutdown deadline does not falsely imply that blocked
+I/O has completed.
 
 The SHA-1 exception is restricted to `pkg/proxy/cert.go`: it derives an X.509
 SubjectKeyId, not a certificate signature. Existing unused-parameter policy for
