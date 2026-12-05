@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"slices"
+
+	"github.com/lorenzocamilli/lynx/pkg/limits"
 )
 
 // Snapshots are private and immutable once published in a pending queue. Each
@@ -33,9 +35,9 @@ func bodyReader(body []byte) io.ReadCloser {
 }
 
 // readOwnedBody consumes and closes a stream owned exclusively by this caller.
-// Body-size policy is handled separately from ownership (release task #32).
+// Oversized inspection fails closed; a partial snapshot is never published.
 func readOwnedBody(body io.ReadCloser) ([]byte, error) {
-	data, readErr := io.ReadAll(body)
+	data, readErr := limits.ReadBody(body)
 	return data, errors.Join(readErr, body.Close())
 }
 

@@ -14,9 +14,10 @@ import {
 } from "lib/graphql/generated";
 
 function History(): JSX.Element {
-  const [limit, setLimit] = useState(PAGE_SIZE);
-  const { data, loading, refetch } = useGetSenderRequestsQuery({
-    variables: { limit },
+  const [pageOffsets, setPageOffsets] = useState([0]);
+  const offset = pageOffsets[pageOffsets.length - 1];
+  const { data, loading, error, refetch } = useGetSenderRequestsQuery({
+    variables: { limit: PAGE_SIZE, offset },
     fetchPolicy: "cache-and-network",
   });
 
@@ -58,6 +59,7 @@ function History(): JSX.Element {
 
   return (
     <Box>
+      {error && <Alert severity="error">{error.message}</Alert>}
       <Menu>
         <MenuItem onClick={handleCopyAsCurlClick}>Copy as cURL</MenuItem>
         <MenuItem onClick={handleDeleteClick}>Delete request</MenuItem>
@@ -80,15 +82,24 @@ function History(): JSX.Element {
             onContextMenu={handleRowContextMenu}
             activeRowId={activeId}
           />
-          {data.senderRequests.length >= limit && (
-            <Box sx={{ display: "flex", justifyContent: "center", py: 1 }}>
-              <Button size="small" onClick={() => setLimit((l) => l + PAGE_SIZE)}>
-                Load more
-              </Button>
-            </Box>
-          )}
         </>
       )}
+      <Box sx={{ display: "flex", justifyContent: "center", py: 1 }}>
+        <Button
+          size="small"
+          disabled={loading || offset === 0}
+          onClick={() => setPageOffsets((pages) => pages.slice(0, -1))}
+        >
+          Newer
+        </Button>
+        <Button
+          size="small"
+          disabled={loading || !data?.senderRequests.length}
+          onClick={() => setPageOffsets((pages) => [...pages, offset + (data?.senderRequests.length ?? 0)])}
+        >
+          Older
+        </Button>
+      </Box>
       <Box sx={{ mt: 2, height: "100%" }}>
         {!loading && data?.senderRequests.length === 0 && (
           <Paper variant="centered">

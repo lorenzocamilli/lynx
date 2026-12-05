@@ -80,6 +80,15 @@ Runtime settings (port, host, log level, body-size cap, redacted headers)
 live in `~/.lynx/config.yaml` and are editable at runtime from the Settings
 page; most changes need a restart to take effect.
 
+## Capture and inspection limits
+
+Proxy logging stores a bounded body prefix without truncating forwarded traffic.
+The UI marks new truncated captures and blocks exporting/replaying truncated
+request logs. Interception and Sender request bodies have a separate 10 MiB
+inspection/replay limit; oversized editable bodies fail closed. Sender responses
+are stored as a bounded prefix. See [resource policies](docs/resource-limits.md)
+for queue/query limits, pagination and historical-capture limitations.
+
 ## Protocol upgrades and WebSockets
 
 Lynx forwards HTTP `101 Switching Protocols` connections bidirectionally. The

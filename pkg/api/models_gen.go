@@ -57,14 +57,16 @@ type HTTPRequest struct {
 }
 
 type HTTPRequestLog struct {
-	ID        ulid.ULID        `json:"id"`
-	URL       string           `json:"url"`
-	Method    HTTPMethod       `json:"method"`
-	Proto     string           `json:"proto"`
-	Headers   []HTTPHeader     `json:"headers"`
-	Body      *string          `json:"body"`
-	Timestamp time.Time        `json:"timestamp"`
-	Response  *HTTPResponseLog `json:"response"`
+	// True when the stored body is only a prefix, not a complete replay.
+	BodyTruncated bool             `json:"bodyTruncated"`
+	ID            ulid.ULID        `json:"id"`
+	URL           string           `json:"url"`
+	Method        HTTPMethod       `json:"method"`
+	Proto         string           `json:"proto"`
+	Headers       []HTTPHeader     `json:"headers"`
+	Body          *string          `json:"body"`
+	Timestamp     time.Time        `json:"timestamp"`
+	Response      *HTTPResponseLog `json:"response"`
 }
 
 type HTTPRequestLogFilter struct {
@@ -88,6 +90,8 @@ type HTTPResponse struct {
 }
 
 type HTTPResponseLog struct {
+	// True when the stored decompressed body is only a prefix.
+	BodyTruncated bool `json:"bodyTruncated"`
 	// Will be the same ID as its related request ID.
 	ID           ulid.ULID    `json:"id"`
 	Proto        HTTPProtocol `json:"proto"`
@@ -98,7 +102,7 @@ type HTTPResponseLog struct {
 	// Upstream round-trip time in milliseconds. Zero for responses logged before
 	// this field was introduced.
 	DurationMs int `json:"durationMs"`
-	// Size of the (decompressed) response body in bytes.
+	// Size of the stored (decompressed) body prefix in bytes, not total traffic size.
 	Size int `json:"size"`
 }
 

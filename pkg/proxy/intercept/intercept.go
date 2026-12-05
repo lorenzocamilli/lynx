@@ -11,12 +11,14 @@ import (
 	"github.com/oklog/ulid"
 
 	"github.com/lorenzocamilli/lynx/pkg/filter"
+	"github.com/lorenzocamilli/lynx/pkg/limits"
 	"github.com/lorenzocamilli/lynx/pkg/log"
 	"github.com/lorenzocamilli/lynx/pkg/proxy"
 	"github.com/lorenzocamilli/lynx/pkg/sse"
 )
 
 var (
+	ErrQueueFull        = errors.New("intercept: pending queue resource limit reached; forward/drop pending items before retrying")
 	ErrRequestAborted   = errors.New("intercept: request was aborted")
 	ErrRequestNotFound  = errors.New("intercept: request not found")
 	ErrRequestDone      = errors.New("intercept: request is done")
@@ -130,6 +132,9 @@ func (svc *Service) RequestModifier(next proxy.RequestModifyFunc) proxy.RequestM
 // InterceptRequest owns req exclusively until it returns. It captures the body
 // before publishing any pending item; readers never access the live HTTP object.
 func (svc *Service) InterceptRequest(ctx context.Context, req *http.Request) (*http.Request, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	id, ok := proxy.RequestIDFromContext(ctx)
 	if !ok {
 		svc.logger.Errorw("Failed to intercept: context doesn't have an ID.")
@@ -170,6 +175,10 @@ func (svc *Service) InterceptRequest(ctx context.Context, req *http.Request) (*h
 			settings, version = svc.settings, svc.version
 			svc.mu.Unlock()
 			continue
+		}
+		if !svc.canAdmit(len(snapshot.body)) {
+			svc.mu.Unlock()
+			return nil, ErrQueueFull
 		}
 		svc.requests[id] = pending
 		svc.mu.Unlock()
@@ -266,6 +275,20 @@ func (svc *Service) ClearResponses() {
 	svc.emit(sse.EventIntercepted)
 }
 
+// canAdmit requires mu. Count both bodies retained by response snapshots.
+func (svc *Service) canAdmit(bodyBytes int) bool {
+	if len(svc.requests)+len(svc.responses) >= limits.PendingItems {
+		return false
+	}
+	for _, pending := range svc.requests {
+		bodyBytes += len(pending.snapshot.body)
+	}
+	for _, pending := range svc.responses {
+		bodyBytes += len(pending.snapshot.body) + len(pending.snapshot.request.body)
+	}
+	return bodyBytes <= limits.PendingBytes
+}
+
 // Items returns independent, caller-owned pending item views in ID order.
 func (svc *Service) Items() []Item {
 	svc.mu.RLock()
@@ -357,6 +380,9 @@ func (svc *Service) InterceptResponse(ctx context.Context, res *http.Response) (
 	if res.StatusCode == http.StatusSwitchingProtocols {
 		return res, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	id, ok := proxy.RequestIDFromContext(ctx)
 	if !ok {
 		svc.logger.Errorw("Failed to intercept: context doesn't have an ID.")
@@ -396,6 +422,10 @@ func (svc *Service) InterceptResponse(ctx context.Context, res *http.Response) (
 			settings, version = svc.settings, svc.version
 			svc.mu.Unlock()
 			continue
+		}
+		if !svc.canAdmit(len(snapshot.body) + len(snapshot.request.body)) {
+			svc.mu.Unlock()
+			return nil, ErrQueueFull
 		}
 		svc.responses[id] = pending
 		svc.mu.Unlock()

@@ -11,6 +11,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 	bolterrors "go.etcd.io/bbolt/errors"
 
+	"github.com/lorenzocamilli/lynx/pkg/limits"
 	"github.com/lorenzocamilli/lynx/pkg/scope"
 	"github.com/lorenzocamilli/lynx/pkg/sender"
 )
@@ -96,6 +97,11 @@ func (db *Database) FindSenderRequests(ctx context.Context, filter sender.FindRe
 		return nil, sender.ErrProjectIDMustBeSet
 	}
 
+	pageSize, err := limits.Page(filter.Limit, filter.Offset)
+	if err != nil {
+		return nil, err
+	}
+
 	tx, err := db.bolt.Begin(false)
 	if err != nil {
 		return nil, fmt.Errorf("bolt: failed to begin transaction: %w", err)
@@ -109,8 +115,15 @@ func (db *Database) FindSenderRequests(ctx context.Context, filter sender.FindRe
 
 	c := b.Cursor()
 	skipped := 0
+	retainedBytes := 0
 
 	for k, v := c.Last(); k != nil; k, v = c.Prev() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if len(v) > limits.QueryBytes {
+			return nil, errors.New("record exceeds the 32 MiB list budget; retrieve it by ID")
+		}
 		var req sender.Request
 		if err = gob.NewDecoder(bytes.NewReader(v)).Decode(&req); err != nil {
 			return nil, fmt.Errorf("bolt: failed to decode sender request: %w", err)
@@ -139,9 +152,13 @@ func (db *Database) FindSenderRequests(ctx context.Context, filter sender.FindRe
 			continue
 		}
 
+		if retainedBytes+len(v) > limits.QueryBytes {
+			break
+		}
+		retainedBytes += len(v)
 		reqs = append(reqs, req)
 
-		if filter.Limit > 0 && len(reqs) >= filter.Limit {
+		if len(reqs) >= pageSize {
 			break
 		}
 	}

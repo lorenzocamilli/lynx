@@ -1,4 +1,4 @@
-import { Box, Typography } from "@mui/material";
+import { Alert, Box, Typography } from "@mui/material";
 
 import ResponseTabs from "./ResponseTabs";
 
@@ -26,6 +26,11 @@ function Response({ response }: ResponseProps): JSX.Element {
           </Box>
         )}
       </Box>
+      {response?.bodyTruncated && (
+        <Alert severity="warning">
+          Response capture is truncated. Size describes the stored prefix, not total traffic.
+        </Alert>
+      )}
       <ResponseTabs
         body={response?.body}
         headers={response?.headers || []}

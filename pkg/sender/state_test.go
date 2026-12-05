@@ -145,3 +145,14 @@ func TestConcurrentSenderStateAccess(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestCloneRejectsTruncatedCapture(t *testing.T) {
+	logs := reqlog.NewService(reqlog.Config{Repository: logLookupRepository{find: func(ulid.ULID) (reqlog.RequestLog, error) {
+		return reqlog.RequestLog{URL: exampleURL, Body: []byte("partial"), BodyTruncated: true}, nil
+	}}})
+	svc := sender.NewService(sender.Config{ReqLogService: logs, Repository: stateRepository{store: func(sender.Request) error { t.Fatal("stored partial replay"); return nil }}})
+	svc.SetActiveProjectID(ulid.ULID{1})
+	if _, err := svc.CloneFromRequestLog(t.Context(), ulid.ULID{2}); err == nil {
+		t.Fatal("cloned a truncated capture")
+	}
+}

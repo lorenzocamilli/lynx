@@ -9,6 +9,7 @@ query HttpRequestLog($id: ID!) {
       value
     }
     body
+    bodyTruncated
     response {
       id
       proto
@@ -21,6 +22,7 @@ query HttpRequestLog($id: ID!) {
       durationMs
       size
       body
+      bodyTruncated
     }
   }
 }

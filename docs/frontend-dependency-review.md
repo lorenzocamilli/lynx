@@ -105,3 +105,14 @@ Next.js warns that React 18 support is deprecated for the next framework major;
 React 18 still builds here. Do not bundle a React-major migration into advisory
 patching without separate UI verification. Interactive browser workflows and
 non-Linux/native platform builds remain unverified.
+
+## Resource-policy verification follow-up (#32)
+
+The clean installation during #32 verification now reports **44** development
+findings (1 critical, 35 high, 8 moderate), rather than the earlier 42. A fresh
+online `npm audit --omit=dev --audit-level=high` still reports **zero** production
+findings. The full `npm audit --json` completed this time and confirmed those
+counts. No dependencies or lockfile were changed in #32, and no residual finding
+was accepted or waived. #25 remains open for compatible tooling remediation or
+an explicit scoped maintainer decision. Advisory databases change over time;
+retain the earlier analysis as historical evidence, not the current audit count.

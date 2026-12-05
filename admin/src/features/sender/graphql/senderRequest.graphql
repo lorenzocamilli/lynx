@@ -19,6 +19,7 @@ query GetSenderRequest($id: ID!) {
       durationMs
       size
       body
+      bodyTruncated
       headers {
         key
         value

@@ -78,14 +78,15 @@ type ComplexityRoot struct {
 	}
 
 	HttpRequestLog struct {
-		Body      func(childComplexity int) int
-		Headers   func(childComplexity int) int
-		ID        func(childComplexity int) int
-		Method    func(childComplexity int) int
-		Proto     func(childComplexity int) int
-		Response  func(childComplexity int) int
-		Timestamp func(childComplexity int) int
-		URL       func(childComplexity int) int
+		Body          func(childComplexity int) int
+		BodyTruncated func(childComplexity int) int
+		Headers       func(childComplexity int) int
+		ID            func(childComplexity int) int
+		Method        func(childComplexity int) int
+		Proto         func(childComplexity int) int
+		Response      func(childComplexity int) int
+		Timestamp     func(childComplexity int) int
+		URL           func(childComplexity int) int
 	}
 
 	HttpRequestLogFilter struct {
@@ -103,14 +104,15 @@ type ComplexityRoot struct {
 	}
 
 	HttpResponseLog struct {
-		Body         func(childComplexity int) int
-		DurationMs   func(childComplexity int) int
-		Headers      func(childComplexity int) int
-		ID           func(childComplexity int) int
-		Proto        func(childComplexity int) int
-		Size         func(childComplexity int) int
-		StatusCode   func(childComplexity int) int
-		StatusReason func(childComplexity int) int
+		Body          func(childComplexity int) int
+		BodyTruncated func(childComplexity int) int
+		DurationMs    func(childComplexity int) int
+		Headers       func(childComplexity int) int
+		ID            func(childComplexity int) int
+		Proto         func(childComplexity int) int
+		Size          func(childComplexity int) int
+		StatusCode    func(childComplexity int) int
+		StatusReason  func(childComplexity int) int
 	}
 
 	InterceptSettings struct {
@@ -365,6 +367,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.HttpRequestLog.Body(childComplexity), true
+	case "HttpRequestLog.bodyTruncated":
+		if e.ComplexityRoot.HttpRequestLog.BodyTruncated == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HttpRequestLog.BodyTruncated(childComplexity), true
 	case "HttpRequestLog.headers":
 		if e.ComplexityRoot.HttpRequestLog.Headers == nil {
 			break
@@ -464,6 +472,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.HttpResponseLog.Body(childComplexity), true
+	case "HttpResponseLog.bodyTruncated":
+		if e.ComplexityRoot.HttpResponseLog.BodyTruncated == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HttpResponseLog.BodyTruncated(childComplexity), true
 	case "HttpResponseLog.durationMs":
 		if e.ComplexityRoot.HttpResponseLog.DurationMs == nil {
 			break
@@ -1159,6 +1173,8 @@ func (ec *executionContext) childFields_HttpRequest(ctx context.Context, field g
 
 func (ec *executionContext) childFields_HttpRequestLog(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
+	case "bodyTruncated":
+		return ec.fieldContext_HttpRequestLog_bodyTruncated(ctx, field)
 	case "id":
 		return ec.fieldContext_HttpRequestLog_id(ctx, field)
 	case "url":
@@ -1209,6 +1225,8 @@ func (ec *executionContext) childFields_HttpResponse(ctx context.Context, field 
 
 func (ec *executionContext) childFields_HttpResponseLog(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
+	case "bodyTruncated":
+		return ec.fieldContext_HttpResponseLog_bodyTruncated(ctx, field)
 	case "id":
 		return ec.fieldContext_HttpResponseLog_id(ctx, field)
 	case "proto":
@@ -2214,6 +2232,29 @@ func (ec *executionContext) fieldContext_HttpRequest_response(_ context.Context,
 	return fc, nil
 }
 
+func (ec *executionContext) _HttpRequestLog_bodyTruncated(ctx context.Context, field graphql.CollectedField, obj *HTTPRequestLog) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_HttpRequestLog_bodyTruncated(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.BodyTruncated, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_HttpRequestLog_bodyTruncated(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("HttpRequestLog", field, false, false, "Boolean")
+}
+
 func (ec *executionContext) _HttpRequestLog_id(ctx context.Context, field graphql.CollectedField, obj *HTTPRequestLog) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -2607,6 +2648,29 @@ func (ec *executionContext) fieldContext_HttpResponse_headers(_ context.Context,
 		},
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _HttpResponseLog_bodyTruncated(ctx context.Context, field graphql.CollectedField, obj *HTTPResponseLog) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_HttpResponseLog_bodyTruncated(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.BodyTruncated, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_HttpResponseLog_bodyTruncated(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("HttpResponseLog", field, false, false, "Boolean")
 }
 
 func (ec *executionContext) _HttpResponseLog_id(ctx context.Context, field graphql.CollectedField, obj *HTTPResponseLog) (ret graphql.Marshaler) {
@@ -6691,6 +6755,11 @@ func (ec *executionContext) _HttpRequestLog(ctx context.Context, sel ast.Selecti
 		switch field.Name {
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("HttpRequestLog")
+		case "bodyTruncated":
+			out.Values[i] = ec._HttpRequestLog_bodyTruncated(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "id":
 			out.Values[i] = ec._HttpRequestLog_id(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -6855,6 +6924,11 @@ func (ec *executionContext) _HttpResponseLog(ctx context.Context, sel ast.Select
 		switch field.Name {
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("HttpResponseLog")
+		case "bodyTruncated":
+			out.Values[i] = ec._HttpResponseLog_bodyTruncated(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "id":
 			out.Values[i] = ec._HttpResponseLog_id(ctx, field, obj)
 			if out.Values[i] == graphql.Null {

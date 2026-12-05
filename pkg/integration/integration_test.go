@@ -330,7 +330,7 @@ func TestLoggingLimitPreservesProxiedTraffic(t *testing.T) {
 				if len(stored) != 1 || stored[0].Response == nil {
 					return false
 				}
-				if string(stored[0].Body) != payload[:4] || string(stored[0].Response.Body) != payload[:4] {
+				if string(stored[0].Body) != payload[:4] || string(stored[0].Response.Body) != payload[:4] || !stored[0].BodyTruncated || !stored[0].Response.BodyTruncated {
 					t.Fatal("stored request and response bodies must respect the cap")
 				}
 				return true

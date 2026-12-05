@@ -18,6 +18,7 @@ import (
 	"github.com/vektah/gqlparser/v2/gqlerror"
 
 	"github.com/lorenzocamilli/lynx/pkg/filter"
+	"github.com/lorenzocamilli/lynx/pkg/limits"
 	"github.com/lorenzocamilli/lynx/pkg/proj"
 	"github.com/lorenzocamilli/lynx/pkg/proxy"
 	"github.com/lorenzocamilli/lynx/pkg/proxy/intercept"
@@ -117,10 +118,11 @@ func parseRequestLog(reqLog reqlog.RequestLog) (HTTPRequestLog, error) {
 	}
 
 	log := HTTPRequestLog{
-		ID:        reqLog.ID,
-		Proto:     reqLog.Proto,
-		Method:    method,
-		Timestamp: ulid.Time(reqLog.ID.Time()),
+		ID:            reqLog.ID,
+		Proto:         reqLog.Proto,
+		Method:        method,
+		Timestamp:     ulid.Time(reqLog.ID.Time()),
+		BodyTruncated: reqLog.BodyTruncated,
 	}
 
 	if reqLog.URL != nil {
@@ -168,10 +170,11 @@ func parseResponseLog(resLog reqlog.ResponseLog) (HTTPResponseLog, error) {
 	}
 
 	httpResLog := HTTPResponseLog{
-		Proto:      proto,
-		StatusCode: resLog.StatusCode,
-		DurationMs: int(resLog.Duration.Milliseconds()),
-		Size:       int(resLog.Size),
+		Proto:         proto,
+		StatusCode:    resLog.StatusCode,
+		DurationMs:    int(resLog.Duration.Milliseconds()),
+		Size:          int(resLog.Size),
+		BodyTruncated: resLog.BodyTruncated,
 	}
 	statusReasonSubs := strings.SplitN(resLog.Status, " ", 2)
 
@@ -516,14 +519,9 @@ func (r *mutationResolver) CreateSenderRequestFromHTTPRequestLog(
 }
 
 func (r *mutationResolver) SendRequest(ctx context.Context, id ulid.ULID) (*SenderRequest, error) {
-	// Use new context, because we don't want to risk interrupting sending the request
-	// or the subsequent storing of the response, e.g. if ctx gets cancelled or
-	// times out.
-	ctx2 := context.Background()
-
 	var sendErr *sender.SendError
 
-	req, err := r.SenderService.SendRequest(ctx2, id)
+	req, err := r.SenderService.SendRequest(ctx, id)
 
 	switch {
 	case errors.Is(err, proj.ErrNoProject):
@@ -827,7 +825,8 @@ func parseHTTPRequest(req *http.Request) (HTTPRequest, error) {
 	}
 
 	if req.Body != nil {
-		body, err := io.ReadAll(req.Body)
+		body, err := limits.ReadBody(req.Body)
+		err = errors.Join(err, req.Body.Close())
 		if err != nil {
 			return HTTPRequest{}, fmt.Errorf("failed to read request body: %w", err)
 		}
@@ -879,7 +878,8 @@ func parseHTTPResponse(res *http.Response) (HTTPResponse, error) {
 	}
 
 	if res.Body != nil {
-		body, err := io.ReadAll(res.Body)
+		body, err := limits.ReadBody(res.Body)
+		err = errors.Join(err, res.Body.Close())
 		if err != nil {
 			return HTTPResponse{}, fmt.Errorf("failed to read response body: %w", err)
 		}

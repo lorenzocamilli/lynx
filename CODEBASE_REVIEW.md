@@ -143,8 +143,9 @@ production audit findings. Additional targeted development patches remove the
 shell-quote critical finding and several high-severity tooling findings. Clean
 installation, lint, typecheck and the ten-page static export pass.
 
-The full audit still reports **42 affected development packages** (34 high,
-8 moderate); this is not release approval. Codegen/GraphQL Tools, Zod and
+The earlier full audit reported **42 affected development packages** (34 high,
+8 moderate). The fresh #32 verification audit reports **44** (1 critical,
+35 high, 8 moderate), with production still at zero; this is not release approval. Codegen/GraphQL Tools, Zod and
 minimatch families need further compatibility review/remediation or an explicit
 maintainer risk decision. See `docs/frontend-dependency-review.md` for versions,
 exposure distinctions, completed checks and limitations. Static export does not
@@ -195,11 +196,15 @@ validation. Interactive browser DNS rebinding is not claimed verified.
 
 ### 5. Resource limits and lifecycle
 
-Sender response parsing, interception body filters and GraphQL serialization
-still use unbounded `io.ReadAll`; requests without query limits can return all
-stored bodies. Apply explicit resource policies rather than silently truncating
-forwarded traffic. Expose logged-body truncation in the schema/UI so replaying a
-partial capture is not mistaken for a full replay.
+Issue #32 is implemented: capture uses a replay-preserving lookahead to flag
+actual truncation, inspection/replay bodies and decompressed Sender responses
+are bounded, and repository lists enforce row/byte limits. Truncation metadata
+is persisted and exposed in GraphQL/UI; explicitly partial request captures
+cannot be cloned/exported. Pending queues and GraphQL input/complexity also have
+explicit policies. History views use bounded pages. See `docs/resource-limits.md`
+for policies, tests, cancellation semantics and historical-record limitations.
+These are not a global memory/disk/concurrency guarantee; interactive browser
+acceptance remains part of #38.
 
 Startup uses `logger.Fatal` inside the reusable `run` function and serving
 background goroutine. Shutdown handles Interrupt but not SIGTERM, doesn't track

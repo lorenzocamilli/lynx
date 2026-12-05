@@ -24,10 +24,13 @@ const PAGE_SIZE = 50;
 export function RequestLogs(): JSX.Element {
   const router = useRouter();
   const id = router.query.id as string | undefined;
-  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [pageOffsets, setPageOffsets] = useState([0]);
+  const offset = pageOffsets[pageOffsets.length - 1];
+  const [actionError, setActionError] = useState("");
 
-  const { data, previousData, refetch } = useHttpRequestLogsQuery({
-    variables: { limit, offset: 0 },
+  const { data, previousData, loading, error, refetch } = useHttpRequestLogsQuery({
+    variables: { limit: PAGE_SIZE, offset },
+    fetchPolicy: "network-only",
   });
 
   const { data: countData, refetch: refetchCount } = useHttpRequestLogsCountQuery({
@@ -43,7 +46,7 @@ export function RequestLogs(): JSX.Element {
 
   const requests = (data ?? previousData)?.httpRequestLogs ?? [];
   const totalCount = countData?.httpRequestLogsCount ?? 0;
-  const showLoadMore = requests.length >= limit;
+  const showLoadMore = requests.length > 0;
 
   const [deleteHttpRequestLog] = useDeleteHttpRequestLogMutation();
   const [createSenderReqFromLog] = useCreateSenderRequestFromHttpRequestLogMutation({
@@ -57,19 +60,33 @@ export function RequestLogs(): JSX.Element {
   const [Menu, handleContextMenu, handleContextMenuClose] = useContextMenu();
   const [getFullLog] = useHttpRequestLogLazyQuery();
 
-  const handleCopyToSenderClick = () => {
-    createSenderReqFromLog({ variables: { id: copyToSenderId } });
+  const handleCopyToSenderClick = async () => {
     handleContextMenuClose();
+    setActionError("");
+    try {
+      await createSenderReqFromLog({ variables: { id: copyToSenderId } });
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not copy request to Sender.");
+    }
   };
 
   const [curlCopiedOpen, setCurlCopiedOpen] = useState(false);
   const handleCopyAsCurlClick = async () => {
     handleContextMenuClose();
-    const { data } = await getFullLog({ variables: { id: copyToSenderId } });
-    const log = data?.httpRequestLog;
-    if (!log) return;
-    await navigator.clipboard.writeText(curlFromRequest(log.method, log.url, log.headers, log.body));
-    setCurlCopiedOpen(true);
+    setActionError("");
+    try {
+      const { data } = await getFullLog({ variables: { id: copyToSenderId } });
+      const log = data?.httpRequestLog;
+      if (!log) return;
+      if (log.bodyTruncated) {
+        setActionError("Cannot export a truncated request capture. Recapture the complete body first.");
+        return;
+      }
+      await navigator.clipboard.writeText(curlFromRequest(log.method, log.url, log.headers, log.body));
+      setCurlCopiedOpen(true);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not export request.");
+    }
   };
 
   const handleDeleteClick = async () => {
@@ -100,9 +117,20 @@ export function RequestLogs(): JSX.Element {
 
   return (
     <Box display="flex" flexDirection="column" height="100%">
+      {actionError && (
+        <Alert severity="error" onClose={() => setActionError("")}>
+          {actionError}
+        </Alert>
+      )}
+      {error && <Alert severity="error">{error.message}</Alert>}
       <Box display="flex">
         <Box flex="1 auto">
-          <Search />
+          <Search
+            onFilterChange={() => {
+              setPageOffsets([0]);
+              refetch({ limit: PAGE_SIZE, offset: 0 });
+            }}
+          />
         </Box>
         <Box pt={0.5}>
           <Actions />
@@ -142,12 +170,23 @@ export function RequestLogs(): JSX.Element {
                 activeRowId={id}
                 onRowClick={handleRowClick}
                 onContextMenu={handleRowContextClick}
-                rowNumberBase={totalCount || requests.length}
+                rowNumberBase={totalCount ? totalCount - offset : requests.length}
               />
-              {showLoadMore && (
+              {(showLoadMore || offset > 0) && (
                 <Box sx={{ display: "flex", justifyContent: "center", py: 1 }}>
-                  <Button size="small" onClick={() => setLimit((l) => l + PAGE_SIZE)}>
-                    Load older
+                  <Button
+                    size="small"
+                    disabled={loading || offset === 0}
+                    onClick={() => setPageOffsets((pages) => pages.slice(0, -1))}
+                  >
+                    Newer
+                  </Button>
+                  <Button
+                    size="small"
+                    disabled={loading || !showLoadMore}
+                    onClick={() => setPageOffsets((pages) => [...pages, offset + requests.length])}
+                  >
+                    Older
                   </Button>
                 </Box>
               )}

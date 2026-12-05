@@ -15,6 +15,7 @@ import (
 	"github.com/oklog/ulid"
 
 	"github.com/lorenzocamilli/lynx/pkg/filter"
+	"github.com/lorenzocamilli/lynx/pkg/limits"
 	"github.com/lorenzocamilli/lynx/pkg/log"
 	"github.com/lorenzocamilli/lynx/pkg/proxy"
 	"github.com/lorenzocamilli/lynx/pkg/scope"
@@ -43,24 +44,27 @@ type RequestLog struct {
 	Proto  string
 	Header http.Header
 	Body   []byte
+	// BodyTruncated means only a capture prefix was stored, never a full replay.
+	BodyTruncated bool
 
 	Response *ResponseLog
 }
 
 type ResponseLog struct {
-	Proto      string
-	StatusCode int
-	Status     string
-	Header     http.Header
-	Body       []byte
+	Proto         string
+	StatusCode    int
+	Status        string
+	Header        http.Header
+	Body          []byte
+	BodyTruncated bool
 
 	// Duration is the upstream round-trip time: the interval between the
 	// request being sent and the response arriving, excluding any time spent
 	// blocked in the intercept UI. Zero when unknown (e.g. decoded from
 	// storage predating this field).
 	Duration time.Duration
-	// Size is the length in bytes of Body, as read off the wire (i.e. after
-	// gunzip, since Body always holds the decompressed content).
+	// Size is the length in bytes of the stored, decompressed Body prefix.
+	// It is not the total transferred size when BodyTruncated is true.
 	Size int64
 }
 
@@ -151,7 +155,11 @@ func (svc *Service) projectState() projectState {
 func (svc *Service) FindRequests(ctx context.Context, limit, offset int) ([]RequestLog, error) {
 	state := svc.projectState()
 	filter := state.filter
-	filter.Limit = limit
+	pageSize, err := limits.Page(limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	filter.Limit = pageSize
 	filter.Offset = offset
 	return svc.repo.FindRequestLogs(ctx, filter, state.scope)
 }
@@ -180,12 +188,23 @@ func (svc *Service) DeleteRequest(ctx context.Context, projectID, id ulid.ULID) 
 
 // captureBody reads only the logged prefix, then replays it before the unread
 // remainder. Closing the replacement must still close the original stream.
-func captureBody(body io.ReadCloser, limit int64) ([]byte, io.ReadCloser, error) {
-	prefix, err := io.ReadAll(io.LimitReader(body, limit))
+func captureBody(body io.ReadCloser, limit int64) ([]byte, io.ReadCloser, bool, error) {
+	// Read at most one byte beyond the prefix to distinguish an exact fit.
+	// Avoid overflow for programmatic callers supplying MaxInt64.
+	reader := &io.LimitedReader{R: body, N: limit}
+	prefix, err := io.ReadAll(reader)
+	replay := prefix
+	truncated := false
+	if err == nil && reader.N == 0 {
+		extra, readErr := io.ReadAll(io.LimitReader(body, 1))
+		err = readErr
+		truncated = len(extra) > 0
+		replay = append(replay, extra...)
+	}
 	return prefix, struct {
 		io.Reader
 		io.Closer
-	}{io.MultiReader(bytes.NewReader(prefix), body), body}, err
+	}{io.MultiReader(bytes.NewReader(replay), body), body}, truncated, err
 }
 
 func (svc *Service) RequestModifier(next proxy.RequestModifyFunc) proxy.RequestModifyFunc {
@@ -202,11 +221,12 @@ func (svc *Service) RequestModifier(next proxy.RequestModifyFunc) proxy.RequestM
 		clone := req.Clone(req.Context())
 
 		var body []byte
+		var truncated bool
 
 		if req.Body != nil {
 			var err error
 
-			body, req.Body, err = captureBody(req.Body, svc.maxBodyBytes)
+			body, req.Body, truncated, err = captureBody(req.Body, svc.maxBodyBytes)
 			if err != nil {
 				svc.logger.Errorw("Failed to read request body for logging.",
 					"error", err)
@@ -214,7 +234,7 @@ func (svc *Service) RequestModifier(next proxy.RequestModifyFunc) proxy.RequestM
 				return
 			}
 
-			if int64(len(body)) == svc.maxBodyBytes {
+			if truncated {
 				svc.logger.Infow("Request body truncated at max size.",
 					"maxBodyBytes", svc.maxBodyBytes,
 					"url", req.URL.String())
@@ -249,13 +269,14 @@ func (svc *Service) RequestModifier(next proxy.RequestModifyFunc) proxy.RequestM
 		}
 
 		reqLog := RequestLog{
-			ID:        reqID,
-			ProjectID: projectID,
-			Method:    clone.Method,
-			URL:       clone.URL,
-			Proto:     clone.Proto,
-			Header:    header,
-			Body:      body,
+			ID:            reqID,
+			ProjectID:     projectID,
+			Method:        clone.Method,
+			URL:           clone.URL,
+			Proto:         clone.Proto,
+			Header:        header,
+			Body:          body,
+			BodyTruncated: truncated,
 		}
 
 		err := svc.repo.StoreRequestLog(req.Context(), reqLog)
@@ -304,19 +325,21 @@ func (svc *Service) ResponseModifier(next proxy.ResponseModifyFunc) proxy.Respon
 		}
 		clone := *res
 		clone.Header = res.Header.Clone()
+		var truncated bool
 
 		// Upgrades carry a live io.ReadWriteCloser, not a finite body. Log
 		// handshake metadata only, leaving the stream owned by ReverseProxy.
 		if res.StatusCode == http.StatusSwitchingProtocols {
 			clone.Body = nil
 		} else if res.Body != nil {
-			body, restored, err := captureBody(res.Body, svc.maxBodyBytes)
+			body, restored, clipped, err := captureBody(res.Body, svc.maxBodyBytes)
+			truncated = clipped
 			res.Body = restored
 			if err != nil {
 				return fmt.Errorf("reqlog: could not read response body: %w", err)
 			}
 
-			if int64(len(body)) == svc.maxBodyBytes {
+			if truncated {
 				svc.logger.Infow("Response body truncated at max size.",
 					"maxBodyBytes", svc.maxBodyBytes)
 			}
@@ -324,11 +347,12 @@ func (svc *Service) ResponseModifier(next proxy.ResponseModifyFunc) proxy.Respon
 			clone.Body = io.NopCloser(bytes.NewBuffer(body))
 		}
 
-		resLog, err := ParseHTTPResponse(&clone)
+		resLog, err := parseHTTPResponse(&clone, svc.maxBodyBytes)
 		if err != nil {
 			return err
 		}
 		resLog.Duration = duration
+		resLog.BodyTruncated = resLog.BodyTruncated || truncated
 		redactHeaders(resLog.Header, svc.redactHeaders)
 
 		go func() {
@@ -380,6 +404,10 @@ func (svc *Service) BypassOutOfScopeRequests() bool {
 }
 
 func ParseHTTPResponse(res *http.Response) (ResponseLog, error) {
+	return parseHTTPResponse(res, limits.BodyBytes)
+}
+
+func parseHTTPResponse(res *http.Response, limit int64) (ResponseLog, error) {
 	// Standalone callers (including Sender) must not consume an upgraded
 	// connection either. A 101 log represents the handshake, never frames.
 	upgraded := res.StatusCode == http.StatusSwitchingProtocols
@@ -389,7 +417,7 @@ func ParseHTTPResponse(res *http.Response) (ResponseLog, error) {
 	}
 
 	if !upgraded && res.Header.Get("Content-Encoding") == "gzip" {
-		gzipReader, err := gzip.NewReader(res.Body)
+		gzipReader, err := gzip.NewReader(bodyReader)
 		if err != nil {
 			return ResponseLog{}, fmt.Errorf("reqlog: could not create gzip reader: %w", err)
 		}
@@ -397,7 +425,12 @@ func ParseHTTPResponse(res *http.Response) (ResponseLog, error) {
 		bodyReader = gzipReader
 	}
 
-	body, err := io.ReadAll(bodyReader)
+	body, err := io.ReadAll(io.LimitReader(bodyReader, limit))
+	if err != nil {
+		return ResponseLog{}, fmt.Errorf("reqlog: could not read body: %w", err)
+	}
+
+	extra, err := io.ReadAll(io.LimitReader(bodyReader, 1))
 	if err != nil {
 		return ResponseLog{}, fmt.Errorf("reqlog: could not read body: %w", err)
 	}
@@ -408,11 +441,12 @@ func ParseHTTPResponse(res *http.Response) (ResponseLog, error) {
 	}
 
 	return ResponseLog{
-		Proto:      res.Proto,
-		StatusCode: res.StatusCode,
-		Status:     res.Status,
-		Header:     header,
-		Body:       body,
-		Size:       int64(len(body)),
+		Proto:         res.Proto,
+		StatusCode:    res.StatusCode,
+		Status:        res.Status,
+		Header:        header,
+		Body:          body,
+		Size:          int64(len(body)),
+		BodyTruncated: len(extra) > 0,
 	}, nil
 }

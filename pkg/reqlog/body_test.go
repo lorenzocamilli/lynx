@@ -49,7 +49,10 @@ func TestCaptureBody(t *testing.T) {
 	for _, input := range []string{"", "abc", "abcd", "abcdef"} {
 		t.Run(input, func(t *testing.T) {
 			original := &trackedBody{Reader: strings.NewReader(input)}
-			prefix, restored, err := captureBody(original, 4)
+			prefix, restored, truncated, err := captureBody(original, 4)
+			if truncated != (len(input) > 4) {
+				t.Fatalf("truncated = %v for %q", truncated, input)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -87,7 +90,7 @@ func TestModifiersPreserveTrafficAndResponseProject(t *testing.T) {
 	req.Header.Set("Authorization", "secret")
 	req = req.WithContext(proxy.WithRequestID(req.Context(), ulid.ULID{2}))
 	svc.RequestModifier(func(*http.Request) {})(req)
-	if string(repo.request.Body) != "requ" {
+	if string(repo.request.Body) != "requ" || !repo.request.BodyTruncated {
 		t.Fatalf("logged request = %q, want truncated prefix", repo.request.Body)
 	}
 	body, err := io.ReadAll(req.Body)
@@ -116,7 +119,7 @@ func TestModifiersPreserveTrafficAndResponseProject(t *testing.T) {
 	}
 	select {
 	case stored := <-repo.response:
-		if stored.projectID != projectID || string(stored.log.Body) != "resp" {
+		if stored.projectID != projectID || string(stored.log.Body) != "resp" || !stored.log.BodyTruncated {
 			t.Fatalf("response stored in wrong project or with wrong body: %+v", stored)
 		}
 	case <-time.After(2 * time.Second):

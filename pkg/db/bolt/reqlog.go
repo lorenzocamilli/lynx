@@ -11,6 +11,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 	bolterrors "go.etcd.io/bbolt/errors"
 
+	"github.com/lorenzocamilli/lynx/pkg/limits"
 	"github.com/lorenzocamilli/lynx/pkg/reqlog"
 	"github.com/lorenzocamilli/lynx/pkg/scope"
 )
@@ -38,6 +39,11 @@ func (db *Database) FindRequestLogs(ctx context.Context, filter reqlog.FindReque
 		return nil, reqlog.ErrProjectIDMustBeSet
 	}
 
+	pageSize, err := limits.Page(filter.Limit, filter.Offset)
+	if err != nil {
+		return nil, err
+	}
+
 	tx, err := db.bolt.Begin(false)
 	if err != nil {
 		return nil, fmt.Errorf("bolt: failed to begin transaction: %w", err)
@@ -51,8 +57,15 @@ func (db *Database) FindRequestLogs(ctx context.Context, filter reqlog.FindReque
 
 	c := b.Cursor()
 	skipped := 0
+	retainedBytes := 0
 
 	for k, v := c.Last(); k != nil; k, v = c.Prev() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if len(v) > limits.QueryBytes {
+			return nil, errors.New("record exceeds the 32 MiB list budget; retrieve it by ID")
+		}
 		var reqLog reqlog.RequestLog
 		if err = gob.NewDecoder(bytes.NewReader(v)).Decode(&reqLog); err != nil {
 			return nil, fmt.Errorf("bolt: failed to decode request log: %w", err)
@@ -78,9 +91,13 @@ func (db *Database) FindRequestLogs(ctx context.Context, filter reqlog.FindReque
 			continue
 		}
 
+		if retainedBytes+len(v) > limits.QueryBytes {
+			break
+		}
+		retainedBytes += len(v)
 		reqLogs = append(reqLogs, reqLog)
 
-		if filter.Limit > 0 && len(reqLogs) >= filter.Limit {
+		if len(reqLogs) >= pageSize {
 			break
 		}
 	}

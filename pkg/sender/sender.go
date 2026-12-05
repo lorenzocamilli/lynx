@@ -14,6 +14,7 @@ import (
 	"github.com/oklog/ulid"
 
 	"github.com/lorenzocamilli/lynx/pkg/filter"
+	"github.com/lorenzocamilli/lynx/pkg/limits"
 	"github.com/lorenzocamilli/lynx/pkg/reqlog"
 	"github.com/lorenzocamilli/lynx/pkg/scope"
 )
@@ -125,12 +126,19 @@ func (svc *Service) FindRequestByID(ctx context.Context, id ulid.ULID) (Request,
 func (svc *Service) FindRequests(ctx context.Context, limit, offset int) ([]Request, error) {
 	state := svc.projectState()
 	filter := state.filter
-	filter.Limit = limit
+	pageSize, err := limits.Page(limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	filter.Limit = pageSize
 	filter.Offset = offset
 	return svc.repo.FindSenderRequests(ctx, filter, state.scope)
 }
 
 func (svc *Service) CreateOrUpdateRequest(ctx context.Context, req Request) (Request, error) {
+	if len(req.Body) > limits.BodyBytes {
+		return Request{}, limits.ErrBodyTooLarge
+	}
 	projectID := svc.projectState().id
 	if projectID.Compare(ulid.ULID{}) == 0 {
 		return Request{}, ErrProjectIDMustBeSet
@@ -171,6 +179,13 @@ func (svc *Service) CloneFromRequestLog(ctx context.Context, reqLogID ulid.ULID)
 	reqLog, err := svc.reqLogSvc.FindRequestLogByProjectID(ctx, projectID, reqLogID)
 	if err != nil {
 		return Request{}, fmt.Errorf("sender: failed to find request log: %w", err)
+	}
+
+	if reqLog.BodyTruncated {
+		return Request{}, errors.New("sender: cannot replay a truncated request capture; recapture the complete body")
+	}
+	if len(reqLog.Body) > limits.BodyBytes {
+		return Request{}, limits.ErrBodyTooLarge
 	}
 
 	req := Request{
@@ -230,6 +245,9 @@ func (svc *Service) SendRequest(ctx context.Context, id ulid.ULID) (Request, err
 }
 
 func parseHTTPRequest(ctx context.Context, req Request) (*http.Request, error) {
+	if len(req.Body) > limits.BodyBytes {
+		return nil, limits.ErrBodyTooLarge
+	}
 	ctx = context.WithValue(ctx, protoCtxKey{}, req.Proto)
 
 	httpReq, err := http.NewRequestWithContext(ctx, req.Method, req.URL.String(), bytes.NewReader(req.Body))

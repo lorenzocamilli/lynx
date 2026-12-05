@@ -93,6 +93,8 @@ export type HttpRequest = {
 export type HttpRequestLog = {
   __typename?: 'HttpRequestLog';
   body?: Maybe<Scalars['String']['output']>;
+  /** True when the stored body is only a prefix, not a complete replay. */
+  bodyTruncated: Scalars['Boolean']['output'];
   headers: Array<HttpHeader>;
   id: Scalars['ID']['output'];
   method: HttpMethod;
@@ -127,6 +129,8 @@ export type HttpResponse = {
 export type HttpResponseLog = {
   __typename?: 'HttpResponseLog';
   body?: Maybe<Scalars['String']['output']>;
+  /** True when the stored decompressed body is only a prefix. */
+  bodyTruncated: Scalars['Boolean']['output'];
   /**
    * Upstream round-trip time in milliseconds. Zero for responses logged before
    * this field was introduced.
@@ -136,7 +140,7 @@ export type HttpResponseLog = {
   /** Will be the same ID as its related request ID. */
   id: Scalars['ID']['output'];
   proto: HttpProtocol;
-  /** Size of the (decompressed) response body in bytes. */
+  /** Size of the stored (decompressed) body prefix in bytes, not total traffic size. */
   size: Scalars['Int']['output'];
   statusCode: Scalars['Int']['output'];
   statusReason: Scalars['String']['output'];
@@ -489,7 +493,7 @@ export type HttpRequestLogQueryVariables = Exact<{
 }>;
 
 
-export type HttpRequestLogQuery = { __typename?: 'Query', httpRequestLog?: { __typename?: 'HttpRequestLog', id: string, method: HttpMethod, url: string, proto: string, body?: string | null, headers: Array<{ __typename?: 'HttpHeader', key: string, value: string }>, response?: { __typename?: 'HttpResponseLog', id: string, proto: HttpProtocol, statusCode: number, statusReason: string, durationMs: number, size: number, body?: string | null, headers: Array<{ __typename?: 'HttpHeader', key: string, value: string }> } | null } | null };
+export type HttpRequestLogQuery = { __typename?: 'Query', httpRequestLog?: { __typename?: 'HttpRequestLog', id: string, method: HttpMethod, url: string, proto: string, body?: string | null, bodyTruncated: boolean, headers: Array<{ __typename?: 'HttpHeader', key: string, value: string }>, response?: { __typename?: 'HttpResponseLog', id: string, proto: HttpProtocol, statusCode: number, statusReason: string, durationMs: number, size: number, body?: string | null, bodyTruncated: boolean, headers: Array<{ __typename?: 'HttpHeader', key: string, value: string }> } | null } | null };
 
 export type HttpRequestLogFilterQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -561,7 +565,7 @@ export type GetSenderRequestQueryVariables = Exact<{
 }>;
 
 
-export type GetSenderRequestQuery = { __typename?: 'Query', senderRequest?: { __typename?: 'SenderRequest', id: string, sourceRequestLogID?: string | null, url: any, method: HttpMethod, proto: HttpProtocol, body?: string | null, timestamp: any, headers?: Array<{ __typename?: 'HttpHeader', key: string, value: string }> | null, response?: { __typename?: 'HttpResponseLog', id: string, proto: HttpProtocol, statusCode: number, statusReason: string, durationMs: number, size: number, body?: string | null, headers: Array<{ __typename?: 'HttpHeader', key: string, value: string }> } | null } | null };
+export type GetSenderRequestQuery = { __typename?: 'Query', senderRequest?: { __typename?: 'SenderRequest', id: string, sourceRequestLogID?: string | null, url: any, method: HttpMethod, proto: HttpProtocol, body?: string | null, timestamp: any, headers?: Array<{ __typename?: 'HttpHeader', key: string, value: string }> | null, response?: { __typename?: 'HttpResponseLog', id: string, proto: HttpProtocol, statusCode: number, statusReason: string, durationMs: number, size: number, body?: string | null, bodyTruncated: boolean, headers: Array<{ __typename?: 'HttpHeader', key: string, value: string }> } | null } | null };
 
 export type GetSenderRequestsQueryVariables = Exact<{
   limit?: InputMaybe<Scalars['Int']['input']>;
@@ -1085,6 +1089,7 @@ export const HttpRequestLogDocument = gql`
       value
     }
     body
+    bodyTruncated
     response {
       id
       proto
@@ -1097,6 +1102,7 @@ export const HttpRequestLogDocument = gql`
       durationMs
       size
       body
+      bodyTruncated
     }
   }
 }
@@ -1536,6 +1542,7 @@ export const GetSenderRequestDocument = gql`
       durationMs
       size
       body
+      bodyTruncated
       headers {
         key
         value

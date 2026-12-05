@@ -23,7 +23,7 @@ import {
 } from "lib/graphql/generated";
 import { withoutTypename } from "lib/graphql/omitTypename";
 
-function Search(): JSX.Element {
+function Search({ onFilterChange }: { onFilterChange?: () => void }): JSX.Element {
   const theme = useTheme();
 
   const [searchExpr, setSearchExpr] = useState("");
@@ -35,6 +35,7 @@ function Search(): JSX.Element {
   }, [filter?.searchExpression]);
 
   const [setFilterMutate, setFilterResult] = useSetHttpRequestLogFilterMutation({
+    onCompleted: onFilterChange,
     update(cache, { data }) {
       cache.writeQuery({
         query: HttpRequestLogFilterDocument,

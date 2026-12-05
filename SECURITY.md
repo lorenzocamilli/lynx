@@ -100,10 +100,12 @@ latest minor release line, following semver.
   return sensitive data (tokens, PII) and don't need it retained verbatim,
   configure redaction. There is currently no at-rest encryption for the
   database file itself; treat `~/.lynx/` with the same care as the CA key.
-  Each request/response body is capped at 10 MB (`maxBodyBytes` in
-  `config.yaml`) before storage — this is a memory/DB-growth bound, not a
-  security control; bodies under the cap are still stored verbatim unless
-  redacted.
+  Each proxy-captured request/response body defaults to a 10 MiB stored prefix
+  (`maxBodyBytes` in `config.yaml`); truncation is flagged for new captures.
+  Inspection/replay and queries have separate limits; see
+  [`docs/resource-limits.md`](docs/resource-limits.md). These are not a global
+  memory/disk quota: bodies under the cap are still stored verbatim unless
+  redacted, and raising the capture setting increases resource use.
 
 ### Upstream TLS verification
 

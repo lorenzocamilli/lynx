@@ -1,4 +1,4 @@
-import { Typography, Box } from "@mui/material";
+import { Alert, Typography, Box } from "@mui/material";
 
 import RequestTabs from "lib/components/RequestTabs";
 import { HttpRequestLogQuery } from "lib/graphql/generated";
@@ -36,6 +36,11 @@ function RequestDetail({ request }: Props): JSX.Element {
         </Typography>
       </Box>
 
+      {request.bodyTruncated && (
+        <Alert severity="warning">
+          Request capture is truncated. Only a body prefix is shown; replay/export is blocked.
+        </Alert>
+      )}
       <Box flex="1 auto" overflow="scroll">
         <RequestTabs headers={headers} queryParams={queryParamsFromURL(url)} body={body} />
       </Box>

@@ -1,4 +1,6 @@
 type HttpRequestLog {
+  """True when the stored body is only a prefix, not a complete replay."""
+  bodyTruncated: Boolean!
   id: ID!
   url: String!
   method: HttpMethod!
@@ -10,6 +12,8 @@ type HttpRequestLog {
 }
 
 type HttpResponseLog {
+  """True when the stored decompressed body is only a prefix."""
+  bodyTruncated: Boolean!
   """
   Will be the same ID as its related request ID.
   """
@@ -25,7 +29,7 @@ type HttpResponseLog {
   """
   durationMs: Int!
   """
-  Size of the (decompressed) response body in bytes.
+  Size of the stored (decompressed) body prefix in bytes, not total traffic size.
   """
   size: Int!
 }
