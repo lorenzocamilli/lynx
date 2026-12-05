@@ -24,11 +24,8 @@ var dialer = &net.Dialer{
 
 // h1OnlyTransport sends HTTP/1.x requests directly, bypassing any system proxy.
 var h1OnlyTransport = &http.Transport{
-	Proxy:       nil,
-	DialContext: dialer.DialContext,
-	TLSClientConfig: &tls.Config{
-		InsecureSkipVerify: true, //nolint:gosec
-	},
+	Proxy:                 nil,
+	DialContext:           dialer.DialContext,
 	MaxIdleConns:          100,
 	IdleConnTimeout:       90 * time.Second,
 	TLSHandshakeTimeout:   10 * time.Second,
@@ -40,11 +37,8 @@ var h1OnlyTransport = &http.Transport{
 
 // h2Transport sends HTTP/2 requests directly, bypassing any system proxy.
 var h2Transport = &http.Transport{
-	Proxy:       nil,
-	DialContext: dialer.DialContext,
-	TLSClientConfig: &tls.Config{
-		InsecureSkipVerify: true, //nolint:gosec
-	},
+	Proxy:                 nil,
+	DialContext:           dialer.DialContext,
 	ForceAttemptHTTP2:     true,
 	MaxIdleConns:          100,
 	IdleConnTimeout:       90 * time.Second,

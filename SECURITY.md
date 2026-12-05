@@ -22,7 +22,7 @@ possible — a report left unacknowledged for longer is not being ignored.
 
 ## Supported versions
 
-Lynx has not yet cut a `v1.0.0` release. Until then, only the `main` branch
+Lynx has not yet cut a `v1.0.0` release. Until then, only the default branch, `dev`,
 receives fixes. Once versioned releases begin, security fixes will target the
 latest minor release line, following semver.
 
@@ -104,6 +104,18 @@ latest minor release line, following semver.
   `config.yaml`) before storage — this is a memory/DB-growth bound, not a
   security control; bodies under the cap are still stored verbatim unless
   redacted.
+
+### Upstream TLS verification
+
+Both the forward proxy and Sender verify upstream TLS certificates against the
+system trust store, including the target hostname. Sender no longer silently
+accepts untrusted, expired or hostname-mismatched certificates. This applies to
+both its HTTP/1.x and HTTP/2 transports. For authorized testing of private-CA
+targets, configure the operating system trust store (or Go's `SSL_CERT_FILE` /
+`SSL_CERT_DIR` on supported Unix platforms) before starting Lynx. Trust only
+certificates you have independently verified. There is no UI verification-bypass
+switch. Installing Lynx's interception CA in a browser is a separate operation:
+it makes the browser trust Lynx, not Lynx trust an upstream target.
 
 ### Out of scope
 
