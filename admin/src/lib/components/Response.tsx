@@ -11,31 +11,33 @@ interface ResponseProps {
 
 function Response({ response }: ResponseProps): JSX.Element {
   return (
-    <Box height="100%">
-      <Box sx={{ position: "absolute", right: 0, mt: 1.4 }}>
-        <Typography variant="overline" color="textSecondary" sx={{ float: "right", ml: 3 }}>
-          Response
-        </Typography>
-        {response && (
-          <Box sx={{ float: "right", mt: 0.2 }}>
-            <ResponseStatus
-              proto={response.proto}
-              statusCode={response.statusCode}
-              statusReason={response.statusReason}
-            />
-          </Box>
-        )}
-      </Box>
+    <Box height="100%" sx={{ display: "flex", flexDirection: "column" }}>
       {response?.bodyTruncated && (
-        <Alert severity="warning">
+        <Alert severity="warning" sx={{ flexShrink: 0 }}>
           Response capture is truncated. Size describes the stored prefix, not total traffic.
         </Alert>
       )}
-      <ResponseTabs
-        body={response?.body}
-        headers={response?.headers || []}
-        hasResponse={response !== undefined && response !== null}
-      />
+      <Box sx={{ position: "relative", flex: "1 auto", minHeight: 0 }}>
+        <Box sx={{ position: "absolute", right: 0, mt: 1.4 }}>
+          <Typography variant="overline" color="textSecondary" sx={{ float: "right", ml: 3 }}>
+            Response
+          </Typography>
+          {response && (
+            <Box sx={{ float: "right", mt: 0.2 }}>
+              <ResponseStatus
+                proto={response.proto}
+                statusCode={response.statusCode}
+                statusReason={response.statusReason}
+              />
+            </Box>
+          )}
+        </Box>
+        <ResponseTabs
+          body={response?.body}
+          headers={response?.headers || []}
+          hasResponse={response !== undefined && response !== null}
+        />
+      </Box>
     </Box>
   );
 }
