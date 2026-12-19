@@ -225,3 +225,28 @@ Local verification for this change passed with Go 1.26.10: full `noembed`
 backend build/tests/race/vet, pinned Go lint (zero issues), and the focused race
 checks above repeated five times. Admin tests (13), typecheck, lint and all ten
 static-export pages also pass. No dependency versions were changed.
+
+## Project transition cache consistency
+
+Successful project open/close mutations now await Apollo `resetStore()`: it
+clears the whole normalized cache (including inactive detail queries and list
+pages) and refetches active observers. This deliberately replaces the incomplete
+field-by-field invalidation and invalid `Project.type` fragments. Pending
+interception queues remain global on the backend; refreshing their observers
+must not be interpreted as moving traffic between projects.
+
+The shared transition hook keeps loading active through refetch and exposes
+mutation/refresh failures through the existing project UI errors. Failed or
+partial-error mutations do not reset the cache. If the server changed projects
+but the refresh fails, the UI explicitly advises reloading before continuing;
+it does not claim that the transition was rolled back. This is client cache
+consistency, not serialization of simultaneous project changes from multiple
+components, browser tabs or API clients.
+
+`cd admin && npm test` exercises the actual Apollo client/cache with a mock
+transport. Four regressions cover populated A/B/A switches (including Sender
+responses and interception settings), old detail/page eviction, closing,
+unsuccessful mutation results, awaited refresh completion and refresh errors.
+All 17 admin tests, typecheck, lint and the ten-page static export pass locally.
+React rendering, interactive project controls and browser/network acceptance
+remain unverified. No dependencies or backend behavior changed in this follow-up.

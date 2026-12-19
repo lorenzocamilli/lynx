@@ -28,41 +28,18 @@ import {
 } from "@mui/material";
 import React, { useState } from "react";
 
+import useCloseProjectMutation from "../hooks/useCloseProjectMutation";
 import useOpenProjectMutation from "../hooks/useOpenProjectMutation";
 
 import Link from "lib/components/Link";
-import {
-  ProjectsQuery,
-  useCloseProjectMutation,
-  useDeleteProjectMutation,
-  useProjectsQuery,
-} from "lib/graphql/generated";
+import { ProjectsQuery, useDeleteProjectMutation, useProjectsQuery } from "lib/graphql/generated";
 
 function ProjectList(): JSX.Element {
   const theme = useTheme();
   const projResult = useProjectsQuery({ fetchPolicy: "network-only" });
   const [openProject, openProjResult] = useOpenProjectMutation();
-  const [closeProject, closeProjResult] = useCloseProjectMutation({
-    errorPolicy: "all",
-    onCompleted() {
-      closeProjResult.client.resetStore();
-    },
-    update(cache) {
-      cache.modify({
-        fields: {
-          activeProject() {
-            return null;
-          },
-          projects(_, { DELETE }) {
-            return DELETE;
-          },
-          httpRequestLogFilter(_, { DELETE }) {
-            return DELETE;
-          },
-        },
-      });
-    },
-  });
+  const [closeProject, closeProjResult] = useCloseProjectMutation();
+  const changingProject = openProjResult.loading || closeProjResult.loading;
   const [deleteProject, deleteProjResult] = useDeleteProjectMutation({
     errorPolicy: "all",
     update(cache) {
@@ -188,7 +165,7 @@ function ProjectList(): JSX.Element {
                   </Tooltip>
                   {project.isActive && (
                     <Tooltip title="Close project">
-                      <IconButton onClick={() => closeProject()}>
+                      <IconButton onClick={() => closeProject()} disabled={changingProject || projResult.loading}>
                         <CloseIcon />
                       </IconButton>
                     </Tooltip>
@@ -197,7 +174,7 @@ function ProjectList(): JSX.Element {
                     <Tooltip title="Open project">
                       <span>
                         <IconButton
-                          disabled={openProjResult.loading || projResult.loading}
+                          disabled={changingProject || projResult.loading}
                           onClick={() =>
                             openProject({
                               variables: { id: project.id },
@@ -211,7 +188,10 @@ function ProjectList(): JSX.Element {
                   )}
                   <Tooltip title="Delete project">
                     <span>
-                      <IconButton onClick={() => handleDeleteButtonClick(project)} disabled={project.isActive}>
+                      <IconButton
+                        onClick={() => handleDeleteButtonClick(project)}
+                        disabled={project.isActive || changingProject}
+                      >
                         <DeleteIcon />
                       </IconButton>
                     </span>

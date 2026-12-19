@@ -179,10 +179,17 @@ validation. Interactive browser DNS rebinding is not claimed verified.
   cover both phases, no preexisting log, repeated copies, ownership, missing
   items/projects, unavailable bodies, project switching and storage failures.
   Interactive copy/error/retry browser acceptance remains unverified.
-- Project opening only invalidates some Apollo cache fields and references a
-  nonexistent `Project.type` field in handwritten fragments. Reset/invalidate
-  project-dependent results consistently and test switching between populated
-  projects, including sender history and interception settings.
+- Project open/close now share an awaited Apollo store reset after a successful
+  mutation, removing inactive details/pages and refreshing active observers.
+  The invalid handwritten `Project.type` fragments are removed. Mutation and
+  refresh failures are surfaced through the existing UI error results; project
+  controls stay busy through refetch. Real Apollo client/cache regressions cover
+  populated A/B/A switches, Sender responses, log lists/counts/filters, scope,
+  interception settings, project active flags, inactive cache removal, closing,
+  unsuccessful mutations and refresh failures. Admin tests (17), typecheck,
+  lint and ten-page static export pass. Interactive browser acceptance and
+  coordination of simultaneous transitions from separate clients remain outside
+  this cache fix.
 - Issue #29 is implemented locally: shared URL helpers retain serialized query
   escaping and preserve fragments, including fragment-only question marks. Nine
   regression tests cover delimiters, percent text, repeated keys, empty values,
