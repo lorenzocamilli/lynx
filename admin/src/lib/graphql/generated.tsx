@@ -192,6 +192,7 @@ export type Mutation = {
   createOrUpdateSenderRequest: SenderRequest;
   createProject?: Maybe<Project>;
   createSenderRequestFromHttpRequestLog: SenderRequest;
+  createSenderRequestFromInterceptedRequest: SenderRequest;
   deleteHTTPRequestLog: ClearHttpRequestLogResult;
   deleteProject: DeleteProjectResult;
   deleteSenderRequest: DeleteSenderRequestsResult;
@@ -228,6 +229,11 @@ export type MutationCreateProjectArgs = {
 
 
 export type MutationCreateSenderRequestFromHttpRequestLogArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type MutationCreateSenderRequestFromInterceptedRequestArgs = {
   id: Scalars['ID']['input'];
 };
 
@@ -418,6 +424,13 @@ export type CancelResponseMutationVariables = Exact<{
 
 
 export type CancelResponseMutation = { __typename?: 'Mutation', cancelResponse: { __typename?: 'CancelResponseResult', success: boolean } };
+
+export type CreateSenderRequestFromInterceptedRequestMutationVariables = Exact<{
+  id: Scalars['ID']['input'];
+}>;
+
+
+export type CreateSenderRequestFromInterceptedRequestMutation = { __typename?: 'Mutation', createSenderRequestFromInterceptedRequest: { __typename?: 'SenderRequest', id: string } };
 
 export type GetInterceptedRequestQueryVariables = Exact<{
   id: Scalars['ID']['input'];
@@ -654,6 +667,39 @@ export function useCancelResponseMutation(baseOptions?: Apollo.MutationHookOptio
 export type CancelResponseMutationHookResult = ReturnType<typeof useCancelResponseMutation>;
 export type CancelResponseMutationResult = Apollo.MutationResult<CancelResponseMutation>;
 export type CancelResponseMutationOptions = Apollo.BaseMutationOptions<CancelResponseMutation, CancelResponseMutationVariables>;
+export const CreateSenderRequestFromInterceptedRequestDocument = gql`
+    mutation CreateSenderRequestFromInterceptedRequest($id: ID!) {
+  createSenderRequestFromInterceptedRequest(id: $id) {
+    id
+  }
+}
+    `;
+export type CreateSenderRequestFromInterceptedRequestMutationFn = Apollo.MutationFunction<CreateSenderRequestFromInterceptedRequestMutation, CreateSenderRequestFromInterceptedRequestMutationVariables>;
+
+/**
+ * __useCreateSenderRequestFromInterceptedRequestMutation__
+ *
+ * To run a mutation, you first call `useCreateSenderRequestFromInterceptedRequestMutation` within a React component and pass it any options that fit your needs.
+ * When your component renders, `useCreateSenderRequestFromInterceptedRequestMutation` returns a tuple that includes:
+ * - A mutate function that you can call at any time to execute the mutation
+ * - An object with fields that represent the current status of the mutation's execution
+ *
+ * @param baseOptions options that will be passed into the mutation, supported options are listed on: https://www.apollographql.com/docs/react/api/react-hooks/#options-2;
+ *
+ * @example
+ * const [createSenderRequestFromInterceptedRequestMutation, { data, loading, error }] = useCreateSenderRequestFromInterceptedRequestMutation({
+ *   variables: {
+ *      id: // value for 'id'
+ *   },
+ * });
+ */
+export function useCreateSenderRequestFromInterceptedRequestMutation(baseOptions?: Apollo.MutationHookOptions<CreateSenderRequestFromInterceptedRequestMutation, CreateSenderRequestFromInterceptedRequestMutationVariables>) {
+        const options = {...defaultOptions, ...baseOptions}
+        return Apollo.useMutation<CreateSenderRequestFromInterceptedRequestMutation, CreateSenderRequestFromInterceptedRequestMutationVariables>(CreateSenderRequestFromInterceptedRequestDocument, options);
+      }
+export type CreateSenderRequestFromInterceptedRequestMutationHookResult = ReturnType<typeof useCreateSenderRequestFromInterceptedRequestMutation>;
+export type CreateSenderRequestFromInterceptedRequestMutationResult = Apollo.MutationResult<CreateSenderRequestFromInterceptedRequestMutation>;
+export type CreateSenderRequestFromInterceptedRequestMutationOptions = Apollo.BaseMutationOptions<CreateSenderRequestFromInterceptedRequestMutation, CreateSenderRequestFromInterceptedRequestMutationVariables>;
 export const GetInterceptedRequestDocument = gql`
     query GetInterceptedRequest($id: ID!) {
   interceptedRequest(id: $id) {

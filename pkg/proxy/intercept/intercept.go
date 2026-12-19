@@ -367,6 +367,26 @@ func (svc *Service) ItemByID(id ulid.ULID) (Item, error) {
 	return svc.item(id), nil
 }
 
+// RequestForReplay returns an independent complete request without resolving the
+// pending item. Response-phase display snapshots may lack the sent request body;
+// those must never be treated as valid empty replays.
+func (svc *Service) RequestForReplay(id ulid.ULID) (*http.Request, error) {
+	svc.mu.RLock()
+	defer svc.mu.RUnlock()
+	var snapshot *requestSnapshot
+	if pending := svc.requests[id]; pending != nil {
+		snapshot = pending.snapshot
+	} else if pending := svc.responses[id]; pending != nil {
+		snapshot = pending.snapshot.request
+	} else {
+		return nil, ErrRequestNotFound
+	}
+	if snapshot.bodyUnavailable {
+		return nil, errors.New("intercept: original request body is unavailable; cannot copy an incomplete request")
+	}
+	return snapshot.clone(), nil
+}
+
 func (ids RequestIDs) Len() int           { return len(ids) }
 func (ids RequestIDs) Less(i, j int) bool { return ids[i].Compare(ids[j]) == -1 }
 func (ids RequestIDs) Swap(i, j int)      { ids[i], ids[j] = ids[j], ids[i] }

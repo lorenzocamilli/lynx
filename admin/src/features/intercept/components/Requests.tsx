@@ -4,6 +4,8 @@ import { Alert, Box, Button, CircularProgress, Link, MenuItem, Paper, Snackbar, 
 import { useRouter } from "next/router";
 import { useState } from "react";
 
+import dropInterceptedRequests from "../dropInterceptedRequests";
+
 import { useInterceptedRequests } from "lib/InterceptedRequestsContext";
 import RequestsTable from "lib/components/RequestsTable";
 import useContextMenu from "lib/components/useContextMenu";
@@ -13,7 +15,8 @@ import {
   GetInterceptedRequestQueryVariables,
   HttpProtocol,
   useCancelRequestMutation,
-  useCreateSenderRequestFromHttpRequestLogMutation,
+  useCancelResponseMutation,
+  useCreateSenderRequestFromInterceptedRequestMutation,
   useModifyRequestMutation,
 } from "lib/graphql/generated";
 
@@ -25,24 +28,44 @@ function Requests(): JSX.Element {
 
   const [modifyRequest] = useModifyRequestMutation();
 
-  const [createSenderReqFromLog] = useCreateSenderRequestFromHttpRequestLogMutation({
-    onCompleted({ createSenderRequestFromHttpRequestLog }) {
-      setNewSenderReqId(createSenderRequestFromHttpRequestLog.id);
+  const [copyError, setCopyError] = useState("");
+  const [createSenderReqFromIntercept, { loading: copying }] = useCreateSenderRequestFromInterceptedRequestMutation({
+    onCompleted({ createSenderRequestFromInterceptedRequest }) {
+      setNewSenderReqId(createSenderRequestFromInterceptedRequest.id);
       setCopiedNotifOpen(true);
     },
   });
 
   const [cancelRequest] = useCancelRequestMutation();
+  const [cancelResponse] = useCancelResponseMutation();
   const [dropping, setDropping] = useState(false);
+  const [dropError, setDropError] = useState("");
 
   const handleDropAll = async () => {
-    if (!interceptedRequests?.length) return;
+    if (dropping || !interceptedRequests?.length) return;
     setDropping(true);
-    for (const req of interceptedRequests) {
-      await cancelRequest({ variables: { id: req.id } });
+    setDropError("");
+    try {
+      await dropInterceptedRequests(
+        [...interceptedRequests],
+        async (id) => (await cancelRequest({ variables: { id } })).data?.cancelRequest.success === true,
+        async (requestID) => (await cancelResponse({ variables: { requestID } })).data?.cancelResponse.success === true,
+        (id) => {
+          client.cache.modify({
+            fields: {
+              interceptedRequests(existing: readonly Reference[] = [], { readField }) {
+                return existing.filter((ref) => id !== readField("id", ref));
+              },
+            },
+          });
+        }
+      );
+      await router.replace("/proxy/intercept");
+    } catch (error) {
+      setDropError(error instanceof Error ? error.message : "Unable to drop intercepted items.");
+    } finally {
+      setDropping(false);
     }
-    setDropping(false);
-    router.replace("/proxy/intercept");
   };
 
   const [copyToSenderId, setCopyToSenderId] = useState("");
@@ -59,9 +82,15 @@ function Requests(): JSX.Element {
     handleContextMenu(e);
   };
 
-  const handleCopyToSenderClick = () => {
-    createSenderReqFromLog({ variables: { id: copyToSenderId } });
+  const handleCopyToSenderClick = async () => {
     handleContextMenuClose();
+    if (copying) return;
+    setCopyError("");
+    try {
+      await createSenderReqFromIntercept({ variables: { id: copyToSenderId } });
+    } catch (error) {
+      setCopyError(error instanceof Error ? error.message : "Unable to copy intercepted request to Sender.");
+    }
   };
 
   const handleInterceptResponseClick = async () => {
@@ -108,9 +137,21 @@ function Requests(): JSX.Element {
 
   return (
     <Box>
+      {dropError && (
+        <Alert severity="error" onClose={() => setDropError("")} sx={{ m: 1 }}>
+          Drop all did not complete. Some items may already have been dropped. {dropError}
+        </Alert>
+      )}
+      {copyError && (
+        <Alert severity="error" onClose={() => setCopyError("")} sx={{ m: 1 }}>
+          {copyError}
+        </Alert>
+      )}
       <Menu>
         <MenuItem onClick={handleInterceptResponseClick}>Intercept response</MenuItem>
-        <MenuItem onClick={handleCopyToSenderClick}>Copy request to Sender</MenuItem>
+        <MenuItem onClick={handleCopyToSenderClick} disabled={copying}>
+          Copy request to Sender
+        </MenuItem>
       </Menu>
       <Snackbar
         open={copiedNotifOpen}

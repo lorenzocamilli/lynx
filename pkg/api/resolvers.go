@@ -518,6 +518,20 @@ func (r *mutationResolver) CreateSenderRequestFromHTTPRequestLog(
 	return &senderReq, nil
 }
 
+func (r *mutationResolver) CreateSenderRequestFromInterceptedRequest(ctx context.Context, id ulid.ULID) (*SenderRequest, error) {
+	req, err := r.SenderService.CloneFromInterceptedRequest(ctx, id)
+	if errors.Is(err, sender.ErrProjectIDMustBeSet) {
+		return nil, noActiveProjectErr(ctx)
+	} else if err != nil {
+		return nil, fmt.Errorf("could not create sender request from intercepted request: %w", err)
+	}
+	result, err := parseSenderRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 func (r *mutationResolver) SendRequest(ctx context.Context, id ulid.ULID) (*SenderRequest, error) {
 	var sendErr *sender.SendError
 

@@ -15,9 +15,10 @@ import (
 // caller receives cloned metadata and a new reader over the captured bytes.
 // Contexts, parsed filter ASTs and TLS/certificate metadata remain read-only.
 type requestSnapshot struct {
-	metadata *http.Request
-	body     []byte
-	hasBody  bool
+	metadata        *http.Request
+	body            []byte
+	hasBody         bool
+	bodyUnavailable bool
 }
 
 type responseSnapshot struct {
@@ -90,7 +91,15 @@ func captureSentRequest(req *http.Request) (*requestSnapshot, error) {
 	}
 	owned := req.Clone(req.Context())
 	owned.Body = nil
-	return captureRequest(owned)
+	snapshot, err := captureRequest(owned)
+	if err != nil {
+		return nil, err
+	}
+	// A consumed live stream is not evidence of an empty body. Keep display
+	// metadata available, but disallow replay when no complete capture exists.
+	snapshot.bodyUnavailable = req.GetBody == nil &&
+		((req.Body != nil && req.Body != http.NoBody) || req.ContentLength != 0 || len(req.TransferEncoding) > 0)
+	return snapshot, nil
 }
 
 func (s *requestSnapshot) clone() *http.Request {

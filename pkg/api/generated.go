@@ -131,25 +131,26 @@ type ComplexityRoot struct {
 	}
 
 	Mutation struct {
-		CancelRequest                         func(childComplexity int, id ulid.ULID) int
-		CancelResponse                        func(childComplexity int, requestID ulid.ULID) int
-		ClearHTTPRequestLog                   func(childComplexity int) int
-		CloseProject                          func(childComplexity int) int
-		CreateOrUpdateSenderRequest           func(childComplexity int, request SenderRequestInput) int
-		CreateProject                         func(childComplexity int, name string) int
-		CreateSenderRequestFromHTTPRequestLog func(childComplexity int, id ulid.ULID) int
-		DeleteHTTPRequestLog                  func(childComplexity int, id ulid.ULID) int
-		DeleteProject                         func(childComplexity int, id ulid.ULID) int
-		DeleteSenderRequest                   func(childComplexity int, id ulid.ULID) int
-		DeleteSenderRequests                  func(childComplexity int) int
-		ModifyRequest                         func(childComplexity int, request ModifyRequestInput) int
-		ModifyResponse                        func(childComplexity int, response ModifyResponseInput) int
-		OpenProject                           func(childComplexity int, id ulid.ULID) int
-		SendRequest                           func(childComplexity int, id ulid.ULID) int
-		SetHTTPRequestLogFilter               func(childComplexity int, filter *HTTPRequestLogFilterInput) int
-		SetScope                              func(childComplexity int, scope []ScopeRuleInput) int
-		SetSenderRequestFilter                func(childComplexity int, filter *SenderRequestFilterInput) int
-		UpdateInterceptSettings               func(childComplexity int, input UpdateInterceptSettingsInput) int
+		CancelRequest                             func(childComplexity int, id ulid.ULID) int
+		CancelResponse                            func(childComplexity int, requestID ulid.ULID) int
+		ClearHTTPRequestLog                       func(childComplexity int) int
+		CloseProject                              func(childComplexity int) int
+		CreateOrUpdateSenderRequest               func(childComplexity int, request SenderRequestInput) int
+		CreateProject                             func(childComplexity int, name string) int
+		CreateSenderRequestFromHTTPRequestLog     func(childComplexity int, id ulid.ULID) int
+		CreateSenderRequestFromInterceptedRequest func(childComplexity int, id ulid.ULID) int
+		DeleteHTTPRequestLog                      func(childComplexity int, id ulid.ULID) int
+		DeleteProject                             func(childComplexity int, id ulid.ULID) int
+		DeleteSenderRequest                       func(childComplexity int, id ulid.ULID) int
+		DeleteSenderRequests                      func(childComplexity int) int
+		ModifyRequest                             func(childComplexity int, request ModifyRequestInput) int
+		ModifyResponse                            func(childComplexity int, response ModifyResponseInput) int
+		OpenProject                               func(childComplexity int, id ulid.ULID) int
+		SendRequest                               func(childComplexity int, id ulid.ULID) int
+		SetHTTPRequestLogFilter                   func(childComplexity int, filter *HTTPRequestLogFilterInput) int
+		SetScope                                  func(childComplexity int, scope []ScopeRuleInput) int
+		SetSenderRequestFilter                    func(childComplexity int, filter *SenderRequestFilterInput) int
+		UpdateInterceptSettings                   func(childComplexity int, input UpdateInterceptSettingsInput) int
 	}
 
 	Project struct {
@@ -222,6 +223,7 @@ type MutationResolver interface {
 	SetSenderRequestFilter(ctx context.Context, filter *SenderRequestFilterInput) (*SenderRequestFilter, error)
 	CreateOrUpdateSenderRequest(ctx context.Context, request SenderRequestInput) (*SenderRequest, error)
 	CreateSenderRequestFromHTTPRequestLog(ctx context.Context, id ulid.ULID) (*SenderRequest, error)
+	CreateSenderRequestFromInterceptedRequest(ctx context.Context, id ulid.ULID) (*SenderRequest, error)
 	SendRequest(ctx context.Context, id ulid.ULID) (*SenderRequest, error)
 	DeleteSenderRequests(ctx context.Context) (*DeleteSenderRequestsResult, error)
 	DeleteSenderRequest(ctx context.Context, id ulid.ULID) (*DeleteSenderRequestsResult, error)
@@ -627,6 +629,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.CreateSenderRequestFromHTTPRequestLog(childComplexity, args["id"].(ulid.ULID)), true
+	case "Mutation.createSenderRequestFromInterceptedRequest":
+		if e.ComplexityRoot.Mutation.CreateSenderRequestFromInterceptedRequest == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_createSenderRequestFromInterceptedRequest_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.CreateSenderRequestFromInterceptedRequest(childComplexity, args["id"].(ulid.ULID)), true
 	case "Mutation.deleteHTTPRequestLog":
 		if e.ComplexityRoot.Mutation.DeleteHTTPRequestLog == nil {
 			break
@@ -1528,6 +1541,20 @@ func (ec *executionContext) field_Mutation_createProject_args(ctx context.Contex
 }
 
 func (ec *executionContext) field_Mutation_createSenderRequestFromHttpRequestLog_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id",
+		func(ctx context.Context, v any) (ulid.ULID, error) {
+			return ec.unmarshalNID2githubᚗcomᚋoklogᚋulidᚐULID(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["id"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_createSenderRequestFromInterceptedRequest_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
 	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id",
@@ -3458,6 +3485,50 @@ func (ec *executionContext) fieldContext_Mutation_createSenderRequestFromHttpReq
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_createSenderRequestFromHttpRequestLog_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_createSenderRequestFromInterceptedRequest(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_createSenderRequestFromInterceptedRequest(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().CreateSenderRequestFromInterceptedRequest(ctx, fc.Args["id"].(ulid.ULID))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *SenderRequest) graphql.Marshaler {
+			return ec.marshalNSenderRequest2ᚖgithubᚗcomᚋlorenzocamilliᚋlynxᚋpkgᚋapiᚐSenderRequest(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_createSenderRequestFromInterceptedRequest(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_SenderRequest(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_createSenderRequestFromInterceptedRequest_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -7192,6 +7263,13 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "createSenderRequestFromHttpRequestLog":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_createSenderRequestFromHttpRequestLog(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createSenderRequestFromInterceptedRequest":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_createSenderRequestFromInterceptedRequest(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++

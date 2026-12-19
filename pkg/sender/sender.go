@@ -15,6 +15,7 @@ import (
 
 	"github.com/lorenzocamilli/lynx/pkg/filter"
 	"github.com/lorenzocamilli/lynx/pkg/limits"
+	"github.com/lorenzocamilli/lynx/pkg/proxy/intercept"
 	"github.com/lorenzocamilli/lynx/pkg/reqlog"
 	"github.com/lorenzocamilli/lynx/pkg/scope"
 )
@@ -41,6 +42,7 @@ type Service struct {
 	scope           *scope.Scope
 	repo            Repository
 	reqLogSvc       *reqlog.Service
+	interceptSvc    *intercept.Service
 	httpClient      *http.Client
 }
 
@@ -53,10 +55,11 @@ type FindRequestsFilter struct {
 }
 
 type Config struct {
-	Scope         *scope.Scope
-	Repository    Repository
-	ReqLogService *reqlog.Service
-	HTTPClient    *http.Client
+	Scope            *scope.Scope
+	Repository       Repository
+	ReqLogService    *reqlog.Service
+	InterceptService *intercept.Service
+	HTTPClient       *http.Client
 }
 
 type SendError struct {
@@ -65,11 +68,12 @@ type SendError struct {
 
 func NewService(cfg Config) *Service {
 	svc := &Service{
-		projectMu:  &sync.RWMutex{},
-		repo:       cfg.Repository,
-		reqLogSvc:  cfg.ReqLogService,
-		httpClient: defaultHTTPClient,
-		scope:      cfg.Scope,
+		projectMu:    &sync.RWMutex{},
+		repo:         cfg.Repository,
+		reqLogSvc:    cfg.ReqLogService,
+		interceptSvc: cfg.InterceptService,
+		httpClient:   defaultHTTPClient,
+		scope:        cfg.Scope,
 	}
 
 	if cfg.HTTPClient != nil {
@@ -204,6 +208,44 @@ func (svc *Service) CloneFromRequestLog(ctx context.Context, reqLogID ulid.ULID)
 		return Request{}, fmt.Errorf("sender: failed to store request: %w", err)
 	}
 
+	return req, nil
+}
+
+// CloneFromInterceptedRequest copies a complete pending snapshot into the
+// project active at operation start. It neither forwards nor drops that item,
+// and does not invent a source log ID for a log that may not exist yet.
+func (svc *Service) CloneFromInterceptedRequest(ctx context.Context, id ulid.ULID) (Request, error) {
+	projectID := svc.projectState().id
+	if projectID == (ulid.ULID{}) {
+		return Request{}, ErrProjectIDMustBeSet
+	}
+	if svc.interceptSvc == nil {
+		return Request{}, errors.New("sender: interception service is unavailable")
+	}
+	snapshot, err := svc.interceptSvc.RequestForReplay(id)
+	if err != nil {
+		return Request{}, fmt.Errorf("sender: failed to find pending request: %w", err)
+	}
+	var body []byte
+	if snapshot.Body != nil {
+		defer snapshot.Body.Close()
+		body, err = limits.ReadBody(snapshot.Body)
+		if err != nil {
+			return Request{}, fmt.Errorf("sender: failed to read pending request: %w", err)
+		}
+	}
+	req := Request{
+		ID:        ulid.MustNew(ulid.Timestamp(time.Now()), ulidEntropy),
+		ProjectID: projectID,
+		URL:       snapshot.URL,
+		Method:    snapshot.Method,
+		Proto:     HTTPProto20, // Match log cloning: attempt HTTP/2.
+		Header:    snapshot.Header,
+		Body:      body,
+	}
+	if err := svc.repo.StoreSenderRequest(ctx, req); err != nil {
+		return Request{}, fmt.Errorf("sender: failed to store pending request copy: %w", err)
+	}
 	return req, nil
 }
 

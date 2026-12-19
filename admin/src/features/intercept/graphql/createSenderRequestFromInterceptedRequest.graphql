@@ -1,0 +1,5 @@
+mutation CreateSenderRequestFromInterceptedRequest($id: ID!) {
+  createSenderRequestFromInterceptedRequest(id: $id) {
+    id
+  }
+}

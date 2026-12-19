@@ -90,7 +90,7 @@ func compatibilityServices(t *testing.T, path string) (*bolt.Database, *Resolver
 	scopeSvc := &scope.Scope{}
 	logs := reqlog.NewService(reqlog.Config{Repository: db, Scope: scopeSvc})
 	interceptor := intercept.NewService(intercept.Config{})
-	senderSvc := sender.NewService(sender.Config{Repository: db, ReqLogService: logs, Scope: scopeSvc})
+	senderSvc := sender.NewService(sender.Config{Repository: db, ReqLogService: logs, Scope: scopeSvc, InterceptService: interceptor})
 	projects, err := proj.NewService(proj.Config{
 		Repository: db, Scope: scopeSvc, ReqLogService: logs,
 		InterceptService: interceptor, SenderService: senderSvc,

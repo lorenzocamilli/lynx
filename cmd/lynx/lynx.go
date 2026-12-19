@@ -134,9 +134,10 @@ func runWithDataDir(ctx context.Context, cfg config.Config, logger *zap.Logger, 
 	})
 
 	senderService := sender.NewService(sender.Config{
-		Scope:         scope,
-		Repository:    boltDB,
-		ReqLogService: reqLogService,
+		Scope:            scope,
+		Repository:       boltDB,
+		ReqLogService:    reqLogService,
+		InterceptService: interceptService,
 	})
 
 	projService, err := proj.NewService(proj.Config{

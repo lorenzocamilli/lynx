@@ -179,3 +179,49 @@ starting a new process with the saved values also clears it. Empty and null
 redaction lists compare equally. The UI edits only the saved top-level fields,
 shows the effective configuration separately, and displays server error messages.
 The restart warning is recovered on page load, not just shown after a save.
+
+## Copy pending interceptions to Sender
+
+The interception menu uses the additive GraphQL mutation
+`createSenderRequestFromInterceptedRequest(id: ID!): SenderRequest!`. Stored-log
+views retain `createSenderRequestFromHttpRequestLog`; neither mutation silently
+falls back to the other's source. A missing/resolved pending ID returns an error.
+
+Copying takes an independent pending snapshot and does not forward, drop or edit
+it. Each copy creates a new Sender request in the project active when the Sender
+operation starts, even if a different project opens during storage. Interception
+queues are global, so this is an explicit copy into that destination project,
+not a claim that the pending traffic originated in it. A storage failure never
+retargets/retries in the newly active project. No active project is an error.
+
+Copies retain URL escaping, repeated headers and complete request body bytes;
+they attempt HTTP/2 like existing log copies. They omit the response and leave
+`sourceRequestLogID` unset because interception can precede log persistence (or
+logging may be bypassed). Existing 10 MiB inspection/replay limits still apply.
+Snapshots are not log-redacted: this explicit copy includes original headers,
+including credentials, like the pending editor. Treat saved Sender requests as
+sensitive project data.
+
+For response-phase items, request bytes are available only if a replay was
+captured before sending or the request was genuinely bodyless. Enabling response
+interception after sending may provide only metadata. Such an unavailable body
+returns an error rather than saving a misleading empty-body request. The UI
+surfaces copy errors and disables its copy action while the mutation is pending.
+
+Regression checks:
+
+```sh
+go test -tags noembed ./pkg/api ./pkg/sender ./pkg/proxy/intercept
+CGO_ENABLED=1 go test -race -tags noembed ./pkg/api ./pkg/sender ./pkg/proxy/intercept \
+  -run 'TestGraphQLCopyPending|TestPendingClone|TestSentRequestReplayAvailability' \
+  -count=5 -timeout=90s
+cd admin && npm test && npm run typecheck && npm run lint && npm run export
+```
+
+These automate snapshot/API/persistence behavior, not interactive browser
+acceptance of the menu, notification, navigation or retry workflows.
+
+Local verification for this change passed with Go 1.26.10: full `noembed`
+backend build/tests/race/vet, pinned Go lint (zero issues), and the focused race
+checks above repeated five times. Admin tests (13), typecheck, lint and all ten
+static-export pages also pass. No dependency versions were changed.

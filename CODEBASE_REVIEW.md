@@ -169,10 +169,16 @@ validation. Interactive browser DNS rebinding is not claimed verified.
 
 ### 4. Functional API/UI gaps
 
-- Pending-request "Copy request to Sender" uses a stored-log mutation, but the
-  logger calls `next(req)` (interception) before storing the request. A new
-  request paused in interception has no stored log yet. Introduce a clone path
-  for pending items or deliberately change capture semantics, with tests.
+- Pending-item "Copy request to Sender" now uses an explicit interception
+  snapshot mutation rather than looking up a log that may not exist yet. It
+  preserves the complete request bytes/URL/headers without resolving the pending
+  item, targets the project active at copy start, and leaves the source-log link
+  unset. Response-phase copying requires an available complete request body;
+  metadata-only sent-request views are rejected, not replayed as empty requests.
+  The UI reports mutation failures. GraphQL/persistence and service regressions
+  cover both phases, no preexisting log, repeated copies, ownership, missing
+  items/projects, unavailable bodies, project switching and storage failures.
+  Interactive copy/error/retry browser acceptance remains unverified.
 - Project opening only invalidates some Apollo cache fields and references a
   nonexistent `Project.type` field in handwritten fragments. Reset/invalidate
   project-dependent results consistently and test switching between populated
@@ -190,9 +196,13 @@ validation. Interactive browser DNS rebinding is not claimed verified.
   invalid load/save/API input, concurrent access, restart/revert behavior and
   persistence failures; interactive browser acceptance remains unverified. See
   `docs/development-checks.md` for the API contract and compatibility changes.
-- UI mutations/clipboard actions frequently lack error handling. "Drop all"
-  cancels requests even for response-phase items and can leave its loading flag
-  set on failure. Handle both phases and restore UI state in `finally`.
+- "Drop all" now dispatches request/response cancellation by pending phase,
+  removes confirmed successes from the Apollo list, and stops on failure with a
+  visible partial-completion error. Loading state resets in `finally`, including
+  mutation/navigation failures. Four helper regressions cover mixed phases,
+  rejected mutations, unsuccessful results and empty queues; admin tests,
+  typecheck and lint pass. Interactive loading/error/retry behavior remains
+  unverified. Other UI mutations/clipboard actions still need error handling.
 
 ### 5. Resource limits and lifecycle
 
